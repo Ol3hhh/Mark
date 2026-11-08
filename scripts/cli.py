@@ -35,8 +35,30 @@ parser.add_argument(
         "Mark-Flat-v2-Train",
         "Mark-Flat-v2-RA",
         "Mark-Flat-v2-Check",
+        "Mark-Flat-v3-Play",
+        "Mark-Flat-v3-Train",
+        "Mark-Flat-v3-RA",
+        "Mark-Flat-v3-Check",
     ],
     help="Name of the task",
+)
+parser.add_argument(
+    "--resume",
+    action="store_true",
+    default=False,
+    help="Resume training from a checkpoint under logs/rsl_rl/<experiment>/",
+)
+parser.add_argument(
+    "--load_run",
+    type=str,
+    default=None,
+    help="Run folder name to resume from (regex OK; default: latest matching).",
+)
+parser.add_argument(
+    "--checkpoint",
+    type=str,
+    default=None,
+    help="Checkpoint filename to resume from (regex OK; default: latest model_*.pt).",
 )
 AppLauncher.add_app_launcher_args(parser)
 
@@ -48,6 +70,6 @@ app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
 
-import mark_tasks  
+import mark_tasks  # noqa: F401  # task registration side effect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "motion_tests"))
