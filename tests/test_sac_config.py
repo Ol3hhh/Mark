@@ -17,6 +17,10 @@ from helpers import REPO_ROOT
 
 LOCOMOTION_DIR = REPO_ROOT / "source" / "mark_tasks" / "tasks" / "locomotion"
 
+# num_envs used by training.sh for the thesis PPO-vs-SAC comparison.
+THESIS_PPO_NUM_ENVS = 2048
+THESIS_SAC_NUM_ENVS = 1024
+
 SAC_STAGES = [
     ("mark_v1", "v1", "mark_v1_flat_sac", 7),
     ("mark_v2", "v2", "mark_v2_flat_sac", 15),
@@ -133,7 +137,18 @@ def test_sac_yaml_skrl2_schema_and_vram_budget(
     assert trainer["class"] == "SequentialTrainer"
     ppo_steps = int(ppo["max_iterations"]) * int(ppo["num_steps_per_env"])
     if stage == "mark_v1":
-        assert trainer["timesteps"] == 4 * ppo_steps
+        # Thesis protocol (training.sh): PPO 2048 envs vs SAC 1024 envs at an equal
+        # env-step budget, checkpointed on the same env-step grid.
+        assert (
+            trainer["timesteps"] * THESIS_SAC_NUM_ENVS
+            == ppo_steps * THESIS_PPO_NUM_ENVS
+        )
+        assert (
+            agent["experiment"]["checkpoint_interval"] * THESIS_SAC_NUM_ENVS
+            == int(ppo["save_interval"])
+            * int(ppo["num_steps_per_env"])
+            * THESIS_PPO_NUM_ENVS
+        )
     elif stage == "mark_v2":
         assert trainer["timesteps"] == 3 * ppo_steps
     else:

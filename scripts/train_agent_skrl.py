@@ -14,6 +14,7 @@ from isaaclab.utils.io import dump_yaml
 from isaaclab_rl.skrl import SkrlVecEnvWrapper
 from isaaclab_tasks.utils import get_checkpoint_path
 from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
+from run_info import env_steps_per_log_step, finalize_run_info, write_run_info
 from skrl.utils.runner.torch import Runner
 
 CRITIC_ROLES = ("critic_1", "critic_2", "target_critic_1", "target_critic_2")
@@ -1326,8 +1327,10 @@ def train_agent_skrl(
             task_name=task_name,
         )
 
+    seed = cfg.get("seed")
     run_name = (
-        datetime.now(UTC).strftime("%Y-%m-%d_%H-%M-%S") + f"_{algorithm}_{ml_framework}"
+        datetime.now(UTC).strftime("%Y-%m-%d_%H-%M-%S")
+        + f"_{algorithm}_{ml_framework}_seed{seed}"
     )
     if experiment_cfg.get("experiment_name"):
         run_name = f"{run_name}_{experiment_cfg['experiment_name']}"
@@ -1365,6 +1368,22 @@ def train_agent_skrl(
     if env_cfg is not None:
         dump_yaml(os.path.join(log_dir, "params", "env.yaml"), env_cfg)
     dump_yaml(os.path.join(log_dir, "params", "agent.yaml"), cfg)
+    num_envs = int(wrapped_env.num_envs)
+    steps_per_ts = env_steps_per_log_step(algorithm, num_envs)
+    planned_timesteps = int(cfg["trainer"]["timesteps"])
+    write_run_info(
+        log_dir,
+        algo=algorithm,
+        library="skrl",
+        task=task_name,
+        seed=seed,
+        num_envs=num_envs,
+        env_steps_per_log_step=steps_per_ts,
+        planned_log_steps=planned_timesteps,
+        planned_env_steps=planned_timesteps * steps_per_ts,
+        resumed_from=resume_path,
+        sac_extras=sorted((cfg.get("extras") or {}).keys()),
+    )
 
     start_time = time.time()
     extras_cfg = cfg.get("extras") or {}
@@ -1441,4 +1460,6 @@ def train_agent_skrl(
         runner.agent.load(resume_path)
 
     runner.run()
-    print(f"[INFO]: Training time: {time.time() - start_time:.2f} s")
+    wall_clock_s = time.time() - start_time
+    finalize_run_info(log_dir, wall_clock_s)
+    print(f"[INFO]: Training time: {wall_clock_s:.2f} s")

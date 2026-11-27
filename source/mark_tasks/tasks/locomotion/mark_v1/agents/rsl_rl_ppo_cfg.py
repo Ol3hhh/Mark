@@ -12,8 +12,12 @@ from ..mdp.symmetry import compute_symmetric_states as mark_symmetry
 @configclass
 class MarkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 1000
-    save_interval = 25
+    # Thesis PPO-vs-SAC budget: 2000 it * 24 steps * 2048 envs = 98.3M env steps,
+    # equal to SAC's 96000 timesteps * 1024 envs (skrl_sac_cfg.yaml).
+    max_iterations = 2000
+    # 100 it * 24 * 2048 = 4.9M env steps = SAC checkpoint_interval 4800 * 1024 envs,
+    # so both algorithms are checkpointed (and evaluated) at the same env-step grid.
+    save_interval = 100
     experiment_name = "mark_v1_flat"
 
     actor = RslRlMLPModelCfg(

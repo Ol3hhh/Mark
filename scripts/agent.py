@@ -10,6 +10,14 @@ import gymnasium as gym
 from cli import args_cli, simulation_app
 from check_balance import check_balance
 from check_motion import check_motion
+from eval_agent import (
+    DEFAULT_EVAL_NUM_ENVS,
+    DEFAULT_VIDEO_NUM_ENVS,
+    eval_agent,
+    parse_levels,
+    prepare_eval_env_cfg,
+    record_video,
+)
 from isaaclab_tasks.utils.hydra import hydra_task_config
 from play_agent import play_agent
 from play_agent_skrl import play_agent_skrl
@@ -83,12 +91,51 @@ def main(env_cfg, agent_cfg):
             task_name=args_cli.task,
         )
 
-    env = gym.make(args_cli.task, cfg=env_cfg)
+    eval_mode = args_cli.eval_run_dir is not None
+    if eval_mode:
+        default_envs = (
+            DEFAULT_VIDEO_NUM_ENVS if args_cli.video else DEFAULT_EVAL_NUM_ENVS
+        )
+        prepare_eval_env_cfg(
+            env_cfg,
+            num_envs=args_cli.num_envs or default_envs,
+            episode_length_s=args_cli.eval_episode_s,
+            seed=args_cli.seed,
+            video=args_cli.video,
+        )
+
+    env = gym.make(
+        args_cli.task,
+        cfg=env_cfg,
+        render_mode="rgb_array" if args_cli.video else None,
+    )
 
     print(f"[INFO]: Gym observation space: {env.observation_space}")
     print(f"[INFO]: Gym action space: {env.action_space}")
 
-    if args_cli.task in (
+    if eval_mode and args_cli.video:
+        record_video(
+            simulation_app,
+            env,
+            args_cli.task,
+            agent_cfg,
+            agent_entry_point=_HYDRA_AGENT_KEY,
+            run_dir=args_cli.eval_run_dir,
+            vx=args_cli.video_level,
+            length_s=args_cli.video_length_s,
+        )
+    elif eval_mode:
+        eval_agent(
+            simulation_app,
+            env,
+            args_cli.task,
+            agent_cfg,
+            agent_entry_point=_HYDRA_AGENT_KEY,
+            run_dir=args_cli.eval_run_dir,
+            checkpoints=args_cli.eval_checkpoints,
+            levels=parse_levels(args_cli.eval_levels),
+        )
+    elif args_cli.task in (
         "Mark-Flat-v1-Train",
         "Mark-Flat-v2-Train",
         "Mark-Flat-v3-Train",
@@ -107,7 +154,9 @@ def main(env_cfg, agent_cfg):
                 headless=bool(getattr(args_cli, "headless", False)),
             )
         else:
-            train_agent(simulation_app, env, args_cli.task, agent_cfg=agent_cfg)
+            train_agent(
+                simulation_app, env, args_cli.task, agent_cfg=agent_cfg, env_cfg=env_cfg
+            )
     elif args_cli.task in (
         "Mark-Flat-v1-Play",
         "Mark-Flat-v2-Play",

@@ -1,0 +1,272 @@
+"""CPU tests for the thesis PPO-vs-SAC pipeline (run_info, eval helpers, compare_runs).
+
+No Isaac Sim: only the pure helpers are exercised, plus an end-to-end run of
+``compare_runs.main`` on synthetic TensorBoard logs.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+from helpers import REPO_ROOT
+
+SCRIPTS = REPO_ROOT / "scripts"
+if str(SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS))
+
+import compare_runs
+import run_info
+
+PPO_ENVS, PPO_STEPS_PER_ENV, PPO_ITERS = 2048, 24, 2000
+SAC_ENVS, SAC_TIMESTEPS = 1024, 96000
+
+
+# ---------------------------------------------------------------- run_info
+
+
+def test_run_name_keeps_timestamp_first_and_seed():
+    name = run_info.make_run_name("PPO", 42, timestamp="2026-11-28_01-02-03")
+    assert name == "2026-11-28_01-02-03_ppo_seed42"
+    assert max([name, "2026-11-28_01-02-04_ppo_seed3"]).endswith("seed3")
+
+
+def test_env_step_conversion_matches_protocol_budget():
+    ppo_per = run_info.env_steps_per_log_step("ppo", PPO_ENVS, PPO_STEPS_PER_ENV)
+    sac_per = run_info.env_steps_per_log_step("sac", SAC_ENVS)
+    assert ppo_per == 49_152 and sac_per == 1024
+    # Final PPO checkpoint is model_1999.pt (after 2000 rollouts), SAC agent_96000.pt.
+    ppo_final = run_info.log_step_to_env_steps("ppo", PPO_ITERS - 1, ppo_per)
+    sac_final = run_info.log_step_to_env_steps("sac", SAC_TIMESTEPS, sac_per)
+    assert ppo_final == sac_final == 98_304_000
+    with pytest.raises(ValueError):
+        run_info.env_steps_per_log_step("ppo", PPO_ENVS)
+
+
+def test_write_and_finalize_run_info(tmp_path, monkeypatch):
+    dir_file = tmp_path / "where.txt"
+    monkeypatch.setenv(run_info.RUN_DIR_FILE_ENV, str(dir_file))
+    run_dir = tmp_path / "run"
+    info = run_info.write_run_info(str(run_dir), algo="ppo", seed=3)
+    assert info["finished"] is False and info["seed"] == 3
+    assert dir_file.read_text().strip() == str(run_dir.resolve())
+    run_info.finalize_run_info(str(run_dir), 12.34)
+    stored = json.loads((run_dir / run_info.RUN_INFO_FILE).read_text())
+    assert stored["finished"] is True and stored["wall_clock_s"] == 12.3
+    assert '"finished": true' in (run_dir / run_info.RUN_INFO_FILE).read_text()
+
+
+# ---------------------------------------------------------------- eval helpers
+
+
+@pytest.fixture(scope="module")
+def eval_mod():
+    pytest.importorskip("torch")
+    import eval_agent
+
+    return eval_agent
+
+
+def test_parse_levels(eval_mod):
+    assert eval_mod.parse_levels(None) == eval_mod.DEFAULT_EVAL_LEVELS
+    assert eval_mod.parse_levels("0, -0.3,-1") == (0.0, -0.3, -1.0)
+
+
+def test_list_and_select_checkpoints(tmp_path, eval_mod):
+    for it in (0, 100, 200, 1999):
+        (tmp_path / f"model_{it}.pt").touch()
+    (tmp_path / "events.out.tfevents.x").touch()
+    sac_dir = tmp_path / "checkpoints"
+    sac_dir.mkdir()
+    for t in (4800, 9600):
+        (sac_dir / f"agent_{t}.pt").touch()
+    (sac_dir / "best_agent.pt").touch()
+
+    ppo = eval_mod.list_checkpoints(tmp_path, "ppo")
+    assert [i for i, _ in ppo] == [0, 100, 200, 1999]
+    sac = eval_mod.list_checkpoints(tmp_path, "sac")
+    assert [p.name for _, p in sac] == ["agent_4800.pt", "agent_9600.pt"]
+
+    assert eval_mod.select_checkpoints(ppo, "final") == [ppo[-1]]
+    assert [i for i, _ in eval_mod.select_checkpoints(ppo, "3")] == [0, 1999]
+    assert eval_mod.select_checkpoints(ppo, "all") == ppo
+    assert eval_mod.select_checkpoints([], "final") == []
+
+
+def test_flatten_record_and_outputs(tmp_path, eval_mod):
+    rec = {"algo": "sac", "survival_rate": 1.0, "episode_reward": {"alive": 0.5}}
+    assert eval_mod.flatten_record(rec) == {
+        "algo": "sac",
+        "survival_rate": 1.0,
+        "rew/alive": 0.5,
+    }
+    eval_mod.write_eval_outputs(tmp_path / "eval", {"algo": "sac"}, [rec])
+    data = json.loads((tmp_path / "eval" / "eval.json").read_text())
+    assert data["records"][0]["episode_reward"]["alive"] == 0.5
+    assert "rew/alive" in (tmp_path / "eval" / "eval.csv").read_text()
+
+
+# ---------------------------------------------------------------- compare helpers
+
+
+def test_to_env_steps_and_resample():
+    x = compare_runs.to_env_steps("ppo", [0, 1, 2], 10)
+    assert list(x) == [10, 20, 30]
+    assert list(compare_runs.to_env_steps("sac", [240, 480], 4)) == [960, 1920]
+    out = compare_runs.resample([10, 30], [1.0, 3.0], [5, 10, 20, 30, 40])
+    assert np.isnan(out[0]) and np.isnan(out[-1])
+    assert out[1:4].tolist() == [1.0, 2.0, 3.0]
+
+
+def test_smooth_tail_mean_first_crossing():
+    y = np.array([1.0, 3.0, np.nan, 5.0])
+    assert compare_runs.smooth(y, 1).tolist()[:2] == [1.0, 3.0]
+    s = compare_runs.smooth(y, 2)
+    assert s[1] == 2.0 and np.isnan(s[2]) and s[3] == 5.0
+    x = np.arange(1, 11, dtype=float) * 10
+    vals = np.arange(10, dtype=float)
+    assert compare_runs.tail_mean(x, vals, budget=100, frac=0.2) == pytest.approx(8.0)
+    assert compare_runs.first_crossing(x, vals, 4.5) == 60
+    assert math.isnan(compare_runs.first_crossing(x, vals, 99))
+
+
+def test_describe_format_and_disjoint():
+    a = compare_runs.describe([1.0, 2.0, 3.0])
+    b = compare_runs.describe([4.0, None, 5.0])
+    assert a["mean"] == 2.0 and a["std"] == pytest.approx(1.0) and b["n"] == 2
+    assert compare_runs.format_stat(a, 1) == "2.0 ± 1.0 (1.0–3.0)"
+    assert compare_runs.ranges_disjoint(a, b) is True
+    assert compare_runs.ranges_disjoint(a, compare_runs.describe([2.5])) is False
+    assert compare_runs.ranges_disjoint(a, compare_runs.describe([])) is None
+
+
+# Isaac Lab's dump_yaml writes python tuples; compare_runs must still read the levels.
+_ENV_YAML_WITH_TUPLES = """\
+viewer:
+  eye: !!python/tuple
+  - 7.5
+  - 7.5
+joint_ids: !!python/object/apply:builtins.slice
+- null
+- null
+- null
+curriculum:
+  terrain_levels: null
+  lin_vel_x:
+    params:
+      levels:
+      - - -0.3
+        - 0.0
+      - - -0.6
+        - 0.0
+      - - -1.0
+        - 0.0
+"""
+
+
+def test_curriculum_target_level_and_steps_to_level(tmp_path):
+    assert compare_runs.curriculum_target_level(str(tmp_path)) is None
+    (tmp_path / "params").mkdir()
+    (tmp_path / "params" / "env.yaml").write_text(_ENV_YAML_WITH_TUPLES)
+    assert compare_runs.curriculum_target_level(str(tmp_path)) == 2
+
+    x = np.array([10.0, 20.0, 30.0, 40.0])
+    assert compare_runs.steps_to_level(x, np.array([0, 1, 2, 2.0]), 2) == (30.0, 1.0)
+    # A run stuck below the top level must not report "reached at step 0".
+    steps, reached = compare_runs.steps_to_level(x, np.zeros(4), 2)
+    assert math.isnan(steps) and reached == 0.0
+    steps, reached = compare_runs.steps_to_level(x, np.zeros(4), None)
+    assert math.isnan(steps) and math.isnan(reached)
+
+
+def _write_fake_run(root: Path, algo: str, seed: int, offset: float) -> Path:
+    from torch.utils.tensorboard import SummaryWriter
+
+    run = root / algo / f"2026-11-28_00-00-0{seed % 10}_{algo}_seed{seed}"
+    run.mkdir(parents=True)
+    per = 100 if algo == "ppo" else 10
+    log_steps = range(100) if algo == "ppo" else range(10, 1001, 10)
+    writer = SummaryWriter(log_dir=str(run))
+    for k, step in enumerate(log_steps):
+        frac = k / 99
+        tag_ret = (
+            "Train/mean_reward" if algo == "ppo" else "Reward / Total reward (mean)"
+        )
+        writer.add_scalar(tag_ret, 50 + 50 * frac + offset, step)
+        writer.add_scalar("Episode_Termination/time_out", min(1.0, frac * 1.2), step)
+        writer.add_scalar(
+            "Curriculum/lin_vel_x/level", float(min(2, int(frac * 3))), step
+        )
+    writer.close()
+    (run / "params").mkdir()
+    (run / "params" / "env.yaml").write_text(_ENV_YAML_WITH_TUPLES)
+    (run / "run_info.json").write_text(
+        json.dumps(
+            {
+                "algo": algo,
+                "seed": seed,
+                "run_name": run.name,
+                "finished": True,
+                "wall_clock_s": 600.0,
+                "env_steps_per_log_step": per,
+                "planned_env_steps": 10_000,
+            }
+        )
+    )
+    records = []
+    for ckpt_step in (49, 99) if algo == "ppo" else (500, 1000):
+        env_steps = (ckpt_step + 1) * per if algo == "ppo" else ckpt_step * per
+        for vx in (0.0, -1.0):
+            records.append(
+                {
+                    "algo": algo,
+                    "seed": seed,
+                    "run_name": run.name,
+                    "env_steps": env_steps,
+                    "command_vx": vx,
+                    "survival_rate": 0.95 if env_steps == 10_000 else 0.5,
+                    "vel_error_xy": 0.2 + 0.01 * seed,
+                    "episode_reward": {"alive": 0.5},
+                }
+            )
+    (run / "eval").mkdir()
+    (run / "eval" / "eval.json").write_text(json.dumps({"records": records}))
+    return run
+
+
+def test_compare_runs_end_to_end(tmp_path):
+    pytest.importorskip("tensorboard")
+    pytest.importorskip("pandas")
+    pytest.importorskip("matplotlib")
+    for algo, offset in (("ppo", 0.0), ("sac", 30.0)):
+        for seed in (42, 100, 3):
+            _write_fake_run(tmp_path, algo, seed, offset + seed / 100)
+
+    assert compare_runs.main(["--root", str(tmp_path), "--grid", "1000"]) == 0
+    out = tmp_path / "summary"
+    for name in (
+        "curves.csv",
+        "train_summary.csv",
+        "eval_summary.csv",
+        "table.md",
+        "learning_curves.png",
+        "learning_curves.pdf",
+        "eval_curves.png",
+    ):
+        assert (out / name).is_file(), name
+
+    import pandas as pd
+
+    train = pd.read_csv(out / "train_summary.csv")
+    assert len(train) == 6 and set(train["algo"]) == {"ppo", "sac"}
+    assert (train["env_steps_to_top_level"] > 0).all()
+    assert (train["reached_top_level_pct"] == 100.0).all()
+    final = pd.read_csv(out / "eval_summary.csv")
+    assert set(final["env_steps"]) == {10_000}
+    table = (out / "table.md").read_text()
+    assert "Zwrot epizodu (trening)" in table and "| tak |" in table
+    assert "v_x = -1.0 m/s" in table.split("## ")[1]

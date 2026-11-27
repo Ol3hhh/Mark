@@ -222,6 +222,7 @@ __marimo__/
 .cursor
 
 logs/
+logs_thesis/
 outputs/
 
 *.usd.bkp
