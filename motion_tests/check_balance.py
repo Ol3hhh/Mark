@@ -89,8 +89,8 @@ def check_balance(
             right_contact = _contact_state(right_sensor.data.force_matrix_w, 5.0)
             tilt_sum += tilt.sum().item()
             contact_sum += (
-                0.5 * (left_contact.float() + right_contact.float())
-            ).sum().item()
+                (0.5 * (left_contact.float() + right_contact.float())).sum().item()
+            )
             sample_count += tilt.numel()
 
         done_mask = dones.bool()
@@ -109,9 +109,7 @@ def check_balance(
     total_episodes = fell_count + timeout_count
     survival_rate = timeout_count / total_episodes if total_episodes else 0.0
     mean_tilt_rad = tilt_sum / sample_count if sample_count else float("inf")
-    pedal_contact_ratio = (
-        contact_sum / sample_count if sample_count else 0.0
-    )
+    pedal_contact_ratio = contact_sum / sample_count if sample_count else 0.0
     passed = (
         total_episodes >= num_episodes
         and survival_rate >= min_survival_rate

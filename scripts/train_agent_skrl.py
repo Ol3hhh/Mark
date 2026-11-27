@@ -7,7 +7,7 @@ import math
 import os
 import time
 import weakref
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import torch
 from isaaclab.utils.io import dump_yaml
@@ -526,9 +526,11 @@ def attach_n_step_replay_sampling(
                 )
         return orig_record(**kwargs)
 
-    def _sample_time_env_ids(batch_size: int, avail: int, min_off: int, head: int, filled: bool):
+    def _sample_time_env_ids(
+        batch_size: int, avail: int, min_off: int, head: int, filled: bool
+    ):
         dev = memory.device
-        n_gait = int(round(batch_size * gait_frac)) if use_gait else 0
+        n_gait = round(batch_size * gait_frac) if use_gait else 0
         n_gait = min(batch_size, max(0, n_gait))
         n_uniform = batch_size - n_gait
         parts_t0 = []
@@ -1325,8 +1327,7 @@ def train_agent_skrl(
         )
 
     run_name = (
-        datetime.now(timezone.utc).strftime("%Y-%m-%d_%H-%M-%S")
-        + f"_{algorithm}_{ml_framework}"
+        datetime.now(UTC).strftime("%Y-%m-%d_%H-%M-%S") + f"_{algorithm}_{ml_framework}"
     )
     if experiment_cfg.get("experiment_name"):
         run_name = f"{run_name}_{experiment_cfg['experiment_name']}"

@@ -147,9 +147,7 @@ def swing_foot_height(
         right_sensor_cfg.body_ids,
     )
     swinging = (
-        (phases >= stance_ratio)
-        & ~contact
-        & _is_moving(env, command_name).unsqueeze(1)
+        (phases >= stance_ratio) & ~contact & _is_moving(env, command_name).unsqueeze(1)
     )
     target = swing_height_target(phases, stance_ratio, swing_height)
     foot_z = robot.data.body_pos_w[:, asset_cfg.body_ids, 2]

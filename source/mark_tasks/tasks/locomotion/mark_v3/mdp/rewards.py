@@ -22,9 +22,7 @@ def body_upright_l2(
     """Penalize tilt of a selected body using projected gravity."""
     asset: Articulation = env.scene[asset_cfg.name]
     body_quat_w = asset.data.body_quat_w[:, asset_cfg.body_ids]
-    gravity_w = asset.data.GRAVITY_VEC_W.unsqueeze(1).expand_as(
-        body_quat_w[..., :3]
-    )
+    gravity_w = asset.data.GRAVITY_VEC_W.unsqueeze(1).expand_as(body_quat_w[..., :3])
     projected_gravity = quat_apply_inverse(body_quat_w, gravity_w)
     return torch.sum(torch.square(projected_gravity[..., :2]), dim=(-2, -1))
 
@@ -44,9 +42,7 @@ def wheel_speed_l2(
 ) -> torch.Tensor:
     """Penalize runaway wheel speed."""
     asset: Articulation = env.scene[asset_cfg.name]
-    return torch.sum(
-        torch.square(asset.data.joint_vel[:, asset_cfg.joint_ids]), dim=-1
-    )
+    return torch.sum(torch.square(asset.data.joint_vel[:, asset_cfg.joint_ids]), dim=-1)
 
 
 def feet_pedal_contact_reward(
@@ -75,6 +71,4 @@ def feet_pedal_distance_exp(
     body_pos = asset.data.body_pos_w[:, asset_cfg.body_ids]
     left_error = torch.sum(torch.square(body_pos[:, 0] - body_pos[:, 2]), dim=-1)
     right_error = torch.sum(torch.square(body_pos[:, 1] - body_pos[:, 3]), dim=-1)
-    return 0.5 * (
-        torch.exp(-left_error / std**2) + torch.exp(-right_error / std**2)
-    )
+    return 0.5 * (torch.exp(-left_error / std**2) + torch.exp(-right_error / std**2))

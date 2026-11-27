@@ -70,9 +70,7 @@ def rewards_v2_mod():
 @pytest.fixture(scope="session")
 def observations_v3_mod():
     _stub_isaaclab_managers()
-    return _load_module(
-        "mark_v3_mdp_observations", MARK_V3_MDP / "observations.py"
-    )
+    return _load_module("mark_v3_mdp_observations", MARK_V3_MDP / "observations.py")
 
 
 @pytest.fixture

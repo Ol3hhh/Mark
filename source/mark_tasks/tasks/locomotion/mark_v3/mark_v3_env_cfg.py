@@ -136,11 +136,7 @@ class ObservationsCfg:
         frame_projected_gravity = ObsTerm(func=base_mdp.projected_gravity)
         torso_projected_gravity = ObsTerm(
             func=base_mdp.body_projected_gravity_b,
-            params={
-                "asset_cfg": SceneEntityCfg(
-                    "robot", body_names=["Body_lower"]
-                )
-            },
+            params={"asset_cfg": SceneEntityCfg("robot", body_names=["Body_lower"])},
         )
         humanoid_joint_pos = ObsTerm(
             func=base_mdp.joint_pos_rel,
@@ -165,11 +161,7 @@ class ObservationsCfg:
         )
         wheel_phase = ObsTerm(
             func=mark_v3_mdp.wheel_phase,
-            params={
-                "asset_cfg": SceneEntityCfg(
-                    "robot", joint_names=["wheel_axle"]
-                )
-            },
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["wheel_axle"])},
         )
         passive_joint_vel = ObsTerm(
             func=base_mdp.joint_vel_rel,
@@ -184,21 +176,13 @@ class ObservationsCfg:
         )
         seat_position = ObsTerm(
             func=base_mdp.joint_pos_rel,
-            params={
-                "asset_cfg": SceneEntityCfg(
-                    "robot", joint_names=["seat_joint"]
-                )
-            },
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["seat_joint"])},
         )
         feet_pedal_contact = ObsTerm(
             func=mark_v3_mdp.foot_pedal_contacts,
             params={
-                "left_sensor_cfg": SceneEntityCfg(
-                    "left_foot_pedal_contact"
-                ),
-                "right_sensor_cfg": SceneEntityCfg(
-                    "right_foot_pedal_contact"
-                ),
+                "left_sensor_cfg": SceneEntityCfg("left_foot_pedal_contact"),
+                "right_sensor_cfg": SceneEntityCfg("right_foot_pedal_contact"),
                 "threshold": 5.0,
             },
         )
@@ -275,11 +259,7 @@ class RewardsCfg:
     torso_upright = RewTerm(
         func=mark_v3_mdp.body_upright_l2,
         weight=-2.0,
-        params={
-            "asset_cfg": SceneEntityCfg(
-                "robot", body_names=["Body_lower"]
-            )
-        },
+        params={"asset_cfg": SceneEntityCfg("robot", body_names=["Body_lower"])},
     )
     vertical_velocity = RewTerm(func=base_mdp.lin_vel_z_l2, weight=-0.5)
     angular_velocity = RewTerm(func=base_mdp.ang_vel_xy_l2, weight=-0.1)
@@ -291,11 +271,7 @@ class RewardsCfg:
     wheel_speed = RewTerm(
         func=mark_v3_mdp.wheel_speed_l2,
         weight=-0.01,
-        params={
-            "asset_cfg": SceneEntityCfg(
-                "robot", joint_names=["wheel_axle"]
-            )
-        },
+        params={"asset_cfg": SceneEntityCfg("robot", joint_names=["wheel_axle"])},
     )
     feet_on_pedals = RewTerm(
         func=mark_v3_mdp.feet_pedal_contact_reward,
@@ -327,18 +303,14 @@ class RewardsCfg:
         func=base_mdp.joint_pos_limits,
         weight=-1.0,
         params={
-            "asset_cfg": SceneEntityCfg(
-                "robot", joint_names=MARK_V3_POLICY_JOINTS
-            )
+            "asset_cfg": SceneEntityCfg("robot", joint_names=MARK_V3_POLICY_JOINTS)
         },
     )
     joint_torques = RewTerm(
         func=base_mdp.joint_torques_l2,
         weight=-1.0e-5,
         params={
-            "asset_cfg": SceneEntityCfg(
-                "robot", joint_names=MARK_V3_POLICY_JOINTS
-            )
+            "asset_cfg": SceneEntityCfg("robot", joint_names=MARK_V3_POLICY_JOINTS)
         },
     )
     action_rate = RewTerm(func=base_mdp.action_rate_l2, weight=-0.01)
@@ -358,9 +330,7 @@ class TerminationsCfg:
         func=mark_v3_mdp.body_height_below_minimum,
         params={
             "minimum_height": 0.8,
-            "asset_cfg": SceneEntityCfg(
-                "robot", body_names=["Body_lower"]
-            ),
+            "asset_cfg": SceneEntityCfg("robot", body_names=["Body_lower"]),
         },
     )
     lower_body_ground = DoneTerm(
@@ -430,8 +400,7 @@ class MarkEnvCfg_PLAY(MarkEnvCfg):
             "pitch": (0.0, 0.0),
         }
         self.events.reset_base.params["velocity_range"] = {
-            axis: (0.0, 0.0)
-            for axis in ("x", "y", "z", "roll", "pitch", "yaw")
+            axis: (0.0, 0.0) for axis in ("x", "y", "z", "roll", "pitch", "yaw")
         }
         self.events.reset_humanoid_joints.params["position_range"] = (0.0, 0.0)
         self.events.reset_humanoid_joints.params["velocity_range"] = (0.0, 0.0)

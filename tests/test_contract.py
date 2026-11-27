@@ -400,9 +400,9 @@ def test_mark_v3_task_ids_registered_and_exposed_by_cli():
 
 def test_mark_v3_check_uses_balance_metrics():
     agent_text = (REPO_ROOT / "scripts" / "agent.py").read_text(encoding="utf-8")
-    check_text = (
-        REPO_ROOT / "motion_tests" / "check_balance.py"
-    ).read_text(encoding="utf-8")
+    check_text = (REPO_ROOT / "motion_tests" / "check_balance.py").read_text(
+        encoding="utf-8"
+    )
     assert "from check_balance import check_balance" in agent_text
     assert 'args_cli.task == "Mark-Flat-v3-Check"' in agent_text
     assert "def check_balance(" in check_text

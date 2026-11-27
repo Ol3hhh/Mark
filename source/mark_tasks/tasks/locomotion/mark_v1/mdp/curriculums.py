@@ -199,9 +199,7 @@ def lin_vel_x_performance_levels(
         # Skip the initial env.reset(): those "episodes" have length 0 and no outcome.
         ran = env.episode_length_buf[env_ids] > 0
         timed_out = env.termination_manager.time_outs[env_ids] & ran
-        gait_metric = episode_gait_metric(
-            env, env_ids, air_weight=gait_air_weight
-        )
+        gait_metric = episode_gait_metric(env, env_ids, air_weight=gait_air_weight)
         gait_ok = gait_metric >= float(promote_gait_metric_min)
         successes = timed_out & gait_ok
         state["episodes"] += int(ran.sum().item())

@@ -27,9 +27,7 @@ def _is_skrl_agent(agent_key: str) -> bool:
 
 
 _HYDRA_AGENT_KEY = (
-    "rsl_rl_cfg_entry_point"
-    if args_cli.task.endswith("-RA")
-    else args_cli.agent
+    "rsl_rl_cfg_entry_point" if args_cli.task.endswith("-RA") else args_cli.agent
 )
 
 
@@ -73,7 +71,9 @@ def main(env_cfg, agent_cfg):
     if use_skrl and (args_cli.task.endswith("-Play") or args_cli.resume):
         logs_root = os.environ.get("MARK_LOGS_ROOT", "logs")
         skrl_log_root = os.path.abspath(
-            os.path.join(logs_root, "skrl", agent_cfg["agent"]["experiment"]["directory"])
+            os.path.join(
+                logs_root, "skrl", agent_cfg["agent"]["experiment"]["directory"]
+            )
         )
         resolve_skrl_checkpoint(
             skrl_log_root,
@@ -88,7 +88,11 @@ def main(env_cfg, agent_cfg):
     print(f"[INFO]: Gym observation space: {env.observation_space}")
     print(f"[INFO]: Gym action space: {env.action_space}")
 
-    if args_cli.task in ("Mark-Flat-v1-Train", "Mark-Flat-v2-Train", "Mark-Flat-v3-Train"):
+    if args_cli.task in (
+        "Mark-Flat-v1-Train",
+        "Mark-Flat-v2-Train",
+        "Mark-Flat-v3-Train",
+    ):
         if use_skrl:
             train_agent_skrl(
                 simulation_app,
@@ -104,7 +108,11 @@ def main(env_cfg, agent_cfg):
             )
         else:
             train_agent(simulation_app, env, args_cli.task, agent_cfg=agent_cfg)
-    elif args_cli.task in ("Mark-Flat-v1-Play", "Mark-Flat-v2-Play", "Mark-Flat-v3-Play"):
+    elif args_cli.task in (
+        "Mark-Flat-v1-Play",
+        "Mark-Flat-v2-Play",
+        "Mark-Flat-v3-Play",
+    ):
         if use_skrl:
             play_agent_skrl(
                 simulation_app,
@@ -122,7 +130,11 @@ def main(env_cfg, agent_cfg):
         env.close()
         simulation_app.close()
         sys.exit(0 if passed else 1)
-    elif args_cli.task in ("Mark-Flat-v1-Check", "Mark-Flat-v2-Check", "Mark-Flat-v3-Check"):
+    elif args_cli.task in (
+        "Mark-Flat-v1-Check",
+        "Mark-Flat-v2-Check",
+        "Mark-Flat-v3-Check",
+    ):
         passed = check_motion(
             simulation_app,
             env,

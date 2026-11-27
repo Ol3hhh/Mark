@@ -173,9 +173,7 @@ def test_v2_speed_gate_scales_by_command_progress(rewards_v2_mod, device):
             self.sensors = sensors
 
     env = SimpleNamespace(
-        scene=_Scene(
-            robot, {"left_foot_contact": left, "right_foot_contact": right}
-        ),
+        scene=_Scene(robot, {"left_foot_contact": left, "right_foot_contact": right}),
         command_manager=SimpleNamespace(get_command=lambda _name: cmd),
     )
     reward = rewards_v2_mod.feet_air_time_positive_biped_split(

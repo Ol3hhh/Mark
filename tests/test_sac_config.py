@@ -838,7 +838,6 @@ def test_sac_yaml_extras_block_is_known(
         assert "symmetry_func" not in cfg["extras"]
 
 
-
 def test_gait_emphasized_n_step_replay_prefers_high_gait_slots():
     from types import SimpleNamespace
 
@@ -860,7 +859,9 @@ def test_gait_emphasized_n_step_replay_prefers_high_gait_slots():
         _step_reward=step_reward,
         active_terms=["swing_foot_height", "feet_air_time", "gait_contact"],
     )
-    wrapped_env = SimpleNamespace(unwrapped=SimpleNamespace(reward_manager=reward_manager))
+    wrapped_env = SimpleNamespace(
+        unwrapped=SimpleNamespace(reward_manager=reward_manager)
+    )
 
     agent = SimpleNamespace(
         training=True,

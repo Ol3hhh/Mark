@@ -7,7 +7,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 
-ARM_ABDUCTION_DEG = 15.0 
+ARM_ABDUCTION_DEG = 15.0
 
 _MARK_V2_USD = str(Path(__file__).resolve().parents[3] / "assets" / "mark_v2.usd")
 
@@ -52,8 +52,8 @@ MARK_V2_CFG = ArticulationCfg(
             "Lshoulder_upperarm": radians(0.0),
             "Lupperarm_forearm": radians(20.0),
             "Rbody_shoulder": radians(ARM_ABDUCTION_DEG),
-            "Rshoulder_upperarm": radians(0.0), 
-            "Rupperarm_forearm": radians(20.0), 
+            "Rshoulder_upperarm": radians(0.0),
+            "Rupperarm_forearm": radians(20.0),
         },
         joint_vel={".*": 0.0},
     ),
