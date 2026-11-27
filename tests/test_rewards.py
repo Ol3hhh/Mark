@@ -149,6 +149,60 @@ def test_batch_of_envs(rewards_mod, device):
     assert reward[1].item() == pytest.approx(0.0)
 
 
+def test_v2_speed_gate_scales_by_command_progress(rewards_v2_mod, device):
+    left = _sensor(
+        air_time=torch.tensor([[0.0]], device=device),
+        contact_time=torch.tensor([[0.4]], device=device),
+    )
+    right = _sensor(
+        air_time=torch.tensor([[0.5]], device=device),
+        contact_time=torch.tensor([[0.0]], device=device),
+    )
+    # Command -1 m/s in yaw frame; matching root velocity → progress 1.0
+    cmd = torch.tensor([[-1.0, 0.0, 0.0]], device=device)
+    robot = SimpleNamespace(
+        data=SimpleNamespace(
+            root_quat_w=torch.tensor([[1.0, 0.0, 0.0, 0.0]], device=device),
+            root_lin_vel_w=torch.tensor([[-1.0, 0.0, 0.0]], device=device),
+        )
+    )
+
+    class _Scene(dict):
+        def __init__(self, robot_asset, sensors):
+            super().__init__(robot=robot_asset)
+            self.sensors = sensors
+
+    env = SimpleNamespace(
+        scene=_Scene(
+            robot, {"left_foot_contact": left, "right_foot_contact": right}
+        ),
+        command_manager=SimpleNamespace(get_command=lambda _name: cmd),
+    )
+    reward = rewards_v2_mod.feet_air_time_positive_biped_split(
+        env,
+        command_name="base_velocity",
+        threshold=0.6,
+        left_sensor_cfg=_cfg("left_foot_contact"),
+        right_sensor_cfg=_cfg("right_foot_contact"),
+        asset_cfg=SimpleNamespace(name="robot"),
+        speed_gate=True,
+    )
+    assert reward.item() == pytest.approx(0.4)
+
+    # Standing still against a non-zero command → progress 0 → reward 0
+    robot.data.root_lin_vel_w = torch.tensor([[0.0, 0.0, 0.0]], device=device)
+    reward_still = rewards_v2_mod.feet_air_time_positive_biped_split(
+        env,
+        command_name="base_velocity",
+        threshold=0.6,
+        left_sensor_cfg=_cfg("left_foot_contact"),
+        right_sensor_cfg=_cfg("right_foot_contact"),
+        asset_cfg=SimpleNamespace(name="robot"),
+        speed_gate=True,
+    )
+    assert reward_still.item() == pytest.approx(0.0)
+
+
 def _hip_env(joint_pos, default_pos, command_xy: torch.Tensor):
     asset = SimpleNamespace(
         data=SimpleNamespace(
@@ -232,6 +286,32 @@ def test_motion_sync_contralateral_and_cap(rewards_v2_mod, device):
         env, command_name="base_velocity", asset_cfg=cfg, max_value=0.2
     )
     assert capped.item() == pytest.approx(0.2)
+
+
+def test_arm_antiphase_rewards_opposite_pitch(rewards_v2_mod, device):
+    q = torch.tensor([[0.2, -0.2], [0.2, 0.2]], device=device)
+    q0 = torch.zeros(2, 2, device=device)
+    cmd = torch.tensor([[-0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]], device=device)
+    env = _hip_env(q, q0, cmd)
+    cfg = SimpleNamespace(name="robot", joint_ids=slice(None))
+    out = rewards_v2_mod.arm_antiphase_impl(
+        env, command_name="base_velocity", asset_cfg=cfg, max_value=0.1
+    )
+    assert out[0].item() == pytest.approx(0.04)
+    assert out[1].item() == pytest.approx(0.0)
+
+
+def test_arm_same_phase_penalises_ipsilateral_swing(rewards_v2_mod, device):
+    q = torch.tensor([[0.3, 0.3], [0.3, -0.3]], device=device)
+    q0 = torch.zeros(2, 2, device=device)
+    cmd = torch.tensor([[-0.5, 0.0, 0.0], [-0.5, 0.0, 0.0]], device=device)
+    env = _hip_env(q, q0, cmd)
+    cfg = SimpleNamespace(name="robot", joint_ids=slice(None))
+    out = rewards_v2_mod.arm_same_phase_l2(
+        env, command_name="base_velocity", asset_cfg=cfg
+    )
+    assert out[0].item() == pytest.approx(0.36)
+    assert out[1].item() == pytest.approx(0.0)
 
 
 def _air_env(left_last, right_last, command_xy: torch.Tensor):

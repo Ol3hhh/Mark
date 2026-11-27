@@ -209,6 +209,14 @@ def test_mark_v2_env_cfg_tracks_yaw_and_hip_antiphase():
     assert "track_ang_vel_z_world_exp" in text
     assert "track_ang_vel_z_exp = None" not in text
     assert "hip_antiphase_impl" in text
+    assert "gait_phase" in text
+    assert "gait_contact_match" in text
+    assert "swing_foot_height" in text
+    assert "preserve_order=True" in text
+    assert "MOTION_SYNC_CAP = 0.5" in text
+    assert "heading_command = True" in text
+    assert "base_height" in text
+    assert 'joint_names=[".*body_shoulder", ".*upperarm_forearm"]' in text
 
 
 def test_mark_v2_usd_asset_exists():
@@ -308,7 +316,31 @@ def test_mark_v2_env_cfg_guards_against_lean_and_dominant_leg():
     assert "bad_orientation" in text
     assert "lin_vel_z_l2 = None" not in text
     assert "feet_air_time_asymmetry" in text
-    assert "yaw_rate_l2" in text
+    assert "speed_gate" in text
+    assert "MIN_BASE_HEIGHT_M" in text
+    assert "TORSO_BODIES" in text
+    assert "Body_.*" in text
+    assert "lin_vel_x_performance_levels" in text
+    assert "stance_knee" in text
+    assert "feet_impact_left" in text
+    assert "rel_standing_envs = 0.1" in text
+
+
+def test_mark_v2_robot_feet_pd_matches_v1_upgrade():
+    text = MARK_V2_ROBOT.read_text(encoding="utf-8")
+    # Feet actuator block must match mark_v1's upgraded ankle PD.
+    assert '"feet": ImplicitActuatorCfg(' in text
+    feet_block = text.split('"feet": ImplicitActuatorCfg(')[1].split('"spine":')[0]
+    assert "effort_limit_sim=80.0" in feet_block
+    assert "stiffness=100.0" in feet_block
+    assert "damping=5.0" in feet_block
+    assert '"Lbody_hip": radians(5.0)' in text
+    assert '"Rbody_hip": radians(5.0)' in text
+
+
+def test_mark_v2_symmetry_mirrors_gait_phase():
+    text = MARK_V2_SYMMETRY.read_text(encoding="utf-8")
+    assert '"gait_phase": _mirror_sign([-1.0, -1.0])' in text
 
 
 def test_mark_v3_usd_asset_exists():

@@ -101,6 +101,8 @@ _TERM_MIRROR_FUNCS = {
     "joint_pos": _mirror_joints_obs,
     "joint_vel": _mirror_joints_obs,
     "actions": _mirror_joints_obs,
+    # Mirrored by left/right swap = half-cycle phase shift (sin/cos both flip sign).
+    "gait_phase": _mirror_sign([-1.0, -1.0]),
 }
 
 

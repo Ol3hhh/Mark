@@ -34,6 +34,7 @@ POLICY_TERM_NAMES = [
     "joint_pos",
     "joint_vel",
     "actions",
+    "gait_phase",
 ]
 
 POLICY_TERM_DIMS = [
@@ -44,4 +45,5 @@ POLICY_TERM_DIMS = [
     (len(JOINT_NAMES),),
     (len(JOINT_NAMES),),
     (len(JOINT_NAMES),),
+    (2,),
 ]
