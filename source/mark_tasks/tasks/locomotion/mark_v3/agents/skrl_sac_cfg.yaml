@@ -1,0 +1,125 @@
+# Soft Actor-Critic (SAC) for mark_v3 unicycle balance (skrl >= 2.0).
+#
+# Same ManagerBasedRLEnv MDP as RSL-RL PPO (Mark-Flat-v3-Train) for fair comparison:
+#   - Policy actions: 13 DoF MARK_V3_POLICY_JOINTS (legs + spine + arms).
+#     Unicycle joints (wheel_axle, pedals, seat_joint) stay passive / unactuated.
+#   - Goal: stationary upright balance (no biped gait curriculum / feet-air-time).
+#   - Policy MLP [256, 256, 128] + ELU matches MarkPPORunnerCfg.actor.
+#   - target_entropy: Haarnoja default -0.5 * 13 = -6.5.
+#   - memory_size 4000 * 1024 envs = 4.1M transitions (VRAM-safe twin Q on RTX 5070 12 GB).
+#   - No symmetry_func (mark_v3 has no mdp/symmetry.py) and no gait_replay_* extras
+#     (those are biped-walking specific). Keep algorithm/infra MarkRunner hooks only.
+#   - timesteps = 1x PPO env-steps (2000 * 24) — no multi-level lin_vel curriculum.
+
+seed: 42
+
+extras:
+  critic_layer_norm: true
+  actor_layer_norm: true
+  state_dependent_std: true
+  # Same tanh squash bound as v1/v2 MarkRunner (+-2.5 pre-scale); balance actions
+  # stay well inside without saturating.
+  squash_action_limit: 2.5
+  weight_decay: 3.0e-03
+  init_at_random_ep_len: true
+  # Mild correlated explorers (infra, not gait): help cover fall/recovery modes
+  # without drowning clean balance rollouts in the replay buffer.
+  rollout_noise_corr: 0.7
+  explorer_fraction: 0.1
+  explorer_scale: 1.2
+  n_step: 3
+  actor_update_interval: 2
+  bound_loss_coef: 0.3
+  min_alpha: 0.001
+
+models:
+  separate: true
+  policy:
+    class: GaussianMixin
+    clip_actions: false
+    clip_log_std: true
+    min_log_std: -3.5
+    max_log_std: -1.0
+    initial_log_std: -1.3
+    network:
+      - name: net
+        input: OBSERVATIONS
+        layers: [256, 256, 128]
+        activations: elu
+    output: ACTIONS
+  critic_1:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [256, 256, 128]
+        activations: elu
+    output: ONE
+  critic_2:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [256, 256, 128]
+        activations: elu
+    output: ONE
+  target_critic_1:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [256, 256, 128]
+        activations: elu
+    output: ONE
+  target_critic_2:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [256, 256, 128]
+        activations: elu
+    output: ONE
+
+memory:
+  class: RandomMemory
+  # 4000 * 1024 envs = 4.1M transitions — same order as mark_v2 VRAM budget.
+  memory_size: 4000
+  replacement: true
+
+agent:
+  class: SAC
+  gradient_steps: 6
+  batch_size: 4096
+  discount_factor: 0.99
+  polyak: 0.005
+  learning_rate: [1.0e-04, 1.5e-04, 1.5e-04]
+  learning_rate_scheduler: null
+  learning_rate_scheduler_kwargs: {}
+  state_preprocessor: null
+  state_preprocessor_kwargs: {}
+  # Match PPO (no obs_normalization): LayerNorm + O(1) Isaac Lab channels;
+  # avoid RunningStandardScaler drift across large off-policy replay.
+  observation_preprocessor: null
+  observation_preprocessor_kwargs: {}
+  random_timesteps: 0
+  learning_starts: 1000
+  grad_norm_clip: 1.0
+  learn_entropy: true
+  initial_entropy_value: 0.02
+  target_entropy: -6.5
+  rewards_shaper_scale: 2.5
+  mixed_precision: false
+  experiment:
+    directory: "mark_v3_balance_sac"
+    experiment_name: ""
+    write_interval: 240
+    checkpoint_interval: 4800
+
+trainer:
+  class: SequentialTrainer
+  timesteps: 48000
+  environment_info: log
