@@ -9,10 +9,12 @@ from isaaclab_tasks.utils.parse_cfg import load_cfg_from_registry
 from rsl_rl.runners import OnPolicyRunner
 
 
-def play_agent(simulation_app, env, task_name):
-    agent_cfg = load_cfg_from_registry(task_name, "rsl_rl_cfg_entry_point")
+def play_agent(simulation_app, env, task_name, agent_cfg=None):
+    if agent_cfg is None:
+        agent_cfg = load_cfg_from_registry(task_name, "rsl_rl_cfg_entry_point")
+    logs_root = os.environ.get("MARK_LOGS_ROOT", "logs")
     log_root = os.path.abspath(
-        os.path.join("logs", "rsl_rl", agent_cfg.experiment_name)
+        os.path.join(logs_root, "rsl_rl", agent_cfg.experiment_name)
     )
     resume_path = get_checkpoint_path(
         log_root, agent_cfg.load_run, agent_cfg.load_checkpoint
