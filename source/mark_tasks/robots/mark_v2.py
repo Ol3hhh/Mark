@@ -32,13 +32,16 @@ MARK_V2_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 1.7),
+        # Body_lower is the PhysX root link (same as mark_v1). Shared skeleton
+        # z-offset matches v1 (/Root/Humanoid translate = 0), so spawn at 1.29.
+        pos=(0.0, 0.0, 1.29),
         joint_pos={
             "Spine": radians(0.0),
-            "Lbody_hip": radians(0.0),
-            "Lhip_shin": radians(-12.0),  
-            "Lshin_foot": radians(10.0),  
-            "Rbody_hip": radians(0.0),
+            # Match mark_v1 hip bend so CoM sits closer to the foot centre at spawn.
+            "Lbody_hip": radians(5.0),
+            "Lhip_shin": radians(-12.0),
+            "Lshin_foot": radians(10.0),
+            "Rbody_hip": radians(5.0),
             "Rhip_shin": radians(-12.0),
             "Rshin_foot": radians(10.0),
             "Head_neck": radians(0.0),
@@ -103,9 +106,11 @@ MARK_V2_CFG = ArticulationCfg(
         ),
         "feet": ImplicitActuatorCfg(
             joint_names_expr=[".*shin_foot"],
-            effort_limit_sim=40.0,
-            stiffness=20.0,
-            damping=4.0,
+            # Same upgrade as mark_v1: shared ~72 kg torso/legs plus arm/head mass
+            # need enough ankle torque to shift CoP; old 40 Nm / kp=20 saturated.
+            effort_limit_sim=80.0,
+            stiffness=100.0,
+            damping=5.0,
         ),
         "spine": ImplicitActuatorCfg(
             joint_names_expr=["Spine"],
