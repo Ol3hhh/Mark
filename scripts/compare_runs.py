@@ -396,15 +396,43 @@ def build_tables(
     return grid, curves, train, evals, eval_final
 
 
-def eval_steps_to_threshold(evals, level: float, key: str, threshold: float) -> dict:
-    """run_name -> first evaluated env step reaching ``threshold`` at ``level``."""
-    out = {}
+# "Walks the command": survives AND actually moves at the commanded speed. Survival
+# alone is met by a policy that just stands still (seen at early SAC checkpoints).
+WALK_MIN_SURVIVAL = 0.9
+WALK_MAX_VX_ERROR = 0.2  # m/s, |mean_vx - command_vx|
+
+
+def walks_command(survival, mean_vx, command_vx: float) -> np.ndarray:
+    survival = np.asarray(survival, dtype=np.float64)
+    mean_vx = np.asarray(mean_vx, dtype=np.float64)
+    return (survival >= WALK_MIN_SURVIVAL) & (
+        np.abs(mean_vx - command_vx) <= WALK_MAX_VX_ERROR
+    )
+
+
+def first_sustained(x, ok) -> float:
+    """First ``x`` from which ``ok`` holds at every later point (NaN if never)."""
+    x = np.asarray(x, dtype=np.float64)
+    ok = np.asarray(ok, dtype=bool)
+    order = np.argsort(x)
+    x, ok = x[order], ok[order]
+    if not ok.size or not ok[-1]:
+        return float("nan")
+    bad = np.nonzero(~ok)[0]
+    return float(x[bad[-1] + 1]) if bad.size else float(x[0])
+
+
+def eval_steps_to_walk(evals, level: float) -> tuple[dict, dict]:
+    """run_name -> env steps to the first / the sustained "walks the command" checkpoint."""
+    first, sustained = {}, {}
     if evals.empty:
-        return out
+        return first, sustained
     sub = evals[np.isclose(evals["command_vx"], level)]
     for name, grp in sub.groupby("run_name"):
-        out[name] = first_crossing(grp["env_steps"], grp[key], threshold)
-    return out
+        ok = walks_command(grp["survival_rate"], grp["mean_vx"], level)
+        first[name] = first_crossing(grp["env_steps"], ok.astype(float), 1.0)
+        sustained[name] = first_sustained(grp["env_steps"], ok)
+    return first, sustained
 
 
 def _algo_values(df, key, algo, scale=1.0):
@@ -511,21 +539,29 @@ def render_table(
                 1,
             )
         )
-    reach = eval_steps_to_threshold(evals, headline, "survival_rate", 0.9)
-    if reach:
-        name_algo = dict(zip(train["run_name"], train["algo"]))
+    has_walk_cols = {"survival_rate", "mean_vx"} <= set(evals.columns)
+    first, sustained = (
+        eval_steps_to_walk(evals, headline) if has_walk_cols else ({}, {})
+    )
+    name_algo = dict(zip(train["run_name"], train["algo"]))
+    walk_def = (
+        f"≥ {WALK_MIN_SURVIVAL:.0%} prób bez upadku i odchyłka średniej v_x od komendy ≤ "
+        f"{WALK_MAX_VX_ERROR} m/s, eval v_x = {headline:+.1f}"
+    )
+    for label, reach in (
+        (f"Kroki do pierwszego checkpointu „chodzi” ({walk_def}) [mln] ↓", first),
+        (
+            "Kroki, od których „chodzi” we wszystkich kolejnych checkpointach [mln] ↓",
+            sustained,
+        ),
+    ):
+        if not reach:
+            continue
         vals = {
             a: [v * 1e-6 for n, v in reach.items() if name_algo.get(n) == a]
             for a in ALGO_ORDER
         }
-        lines.append(
-            _table_row(
-                f"Kroki do ≥ 90% prób bez upadku (eval, v_x = {headline:+.1f}) [mln] ↓",
-                vals["ppo"],
-                vals["sac"],
-                1,
-            )
-        )
+        lines.append(_table_row(label, vals["ppo"], vals["sac"], 1))
     lines.append(
         _table_row(
             "Czas treningu [min] (informacyjnie)",

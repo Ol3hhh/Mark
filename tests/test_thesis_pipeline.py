@@ -134,6 +134,25 @@ def test_smooth_tail_mean_first_crossing():
     assert math.isnan(compare_runs.first_crossing(x, vals, 99))
 
 
+def test_walk_criterion_ignores_standing_and_needs_sustained():
+    import pandas as pd
+
+    # Checkpoint 1: survives but stands still (must NOT count); 2: walks; 3: falls; 4-5: walks.
+    evals = pd.DataFrame(
+        {
+            "run_name": ["r"] * 5,
+            "command_vx": [-1.0] * 5,
+            "env_steps": [10, 20, 30, 40, 50],
+            "survival_rate": [1.0, 0.95, 0.1, 0.99, 1.0],
+            "mean_vx": [-0.05, -0.9, -0.9, -0.95, -0.97],
+        }
+    )
+    first, sustained = compare_runs.eval_steps_to_walk(evals, -1.0)
+    assert first == {"r": 20.0} and sustained == {"r": 40.0}
+    assert math.isnan(compare_runs.first_sustained([1, 2], [True, False]))
+    assert compare_runs.first_sustained([1, 2], [True, True]) == 1.0
+
+
 def test_describe_format_and_disjoint():
     a = compare_runs.describe([1.0, 2.0, 3.0])
     b = compare_runs.describe([4.0, None, 5.0])
@@ -229,6 +248,7 @@ def _write_fake_run(root: Path, algo: str, seed: int, offset: float) -> Path:
                     "env_steps": env_steps,
                     "command_vx": vx,
                     "survival_rate": 0.95 if env_steps == 10_000 else 0.5,
+                    "mean_vx": vx,
                     "vel_error_xy": 0.2 + 0.01 * seed,
                     "episode_reward": {"alive": 0.5},
                 }
@@ -270,3 +290,4 @@ def test_compare_runs_end_to_end(tmp_path):
     table = (out / "table.md").read_text()
     assert "Zwrot epizodu (trening)" in table and "| tak |" in table
     assert "v_x = -1.0 m/s" in table.split("## ")[1]
+    assert "„chodzi” we wszystkich kolejnych" in table

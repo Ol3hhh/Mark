@@ -126,11 +126,12 @@ agent:
   mixed_precision: false
   experiment:
     directory: "mark_v2_flat_sac"
-    experiment_name: "arm_antiphase_curr"
+    experiment_name: ""
     write_interval: 240
     checkpoint_interval: 4800
 
 trainer:
   class: SequentialTrainer
-  timesteps: 72000
+  # Thesis budget: 96000 * 1024 envs = 98.3M env steps = PPO 2000 it * 24 * 2048 envs.
+  timesteps: 96000
   environment_info: log

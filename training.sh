@@ -4,9 +4,11 @@
 #
 #   ./training.sh                 # full batch for mark_v1 -> logs_thesis/v1
 #   ./training.sh --smoke         # ~10-15 min end-to-end test of the whole pipeline
-#   ./training.sh --robot v2      # another robot (needs the same protocol settings)
+#   ./training.sh --robot v2      # mark_v2 (same as ./training_v2.sh)
 #   ./training.sh --out DIR       # custom output root
 #   ./training.sh --allow-dirty   # full batch despite uncommitted tracked changes
+#   ./training.sh --algos sac --seeds 42 --out logs_thesis/_pilot/v2_sac
+#                                 # subset (pilot); comma-separated lists
 #
 # Protocol (equal env-step budget = 98.3M, checkpoints every 4.9M env steps):
 #   PPO rsl_rl: 2048 envs x 24 steps x 2000 iterations (rsl_rl_ppo_cfg.py)
@@ -26,13 +28,17 @@ ROBOT="v1"
 OUT=""
 SMOKE=0
 ALLOW_DIRTY=0
+SEEDS_ARG=""
+ALGOS_ARG=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --smoke) SMOKE=1 ;;
         --robot) ROBOT="$2"; shift ;;
         --out) OUT="$2"; shift ;;
         --allow-dirty) ALLOW_DIRTY=1 ;;
-        -h|--help) sed -n 2,18p "$0"; exit 0 ;;
+        --seeds) SEEDS_ARG="$2"; shift ;;
+        --algos) ALGOS_ARG="$2"; shift ;;
+        -h|--help) sed -n 2,20p "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -64,6 +70,11 @@ if [[ $SMOKE -eq 1 ]]; then
 else
     OUT="${OUT:-logs_thesis/${ROBOT}}"
 fi
+[[ -n "$SEEDS_ARG" ]] && IFS=, read -r -a SEEDS <<< "$SEEDS_ARG"
+[[ -n "$ALGOS_ARG" ]] && IFS=, read -r -a ALGOS <<< "$ALGOS_ARG"
+for algo in "${ALGOS[@]}"; do
+    [[ -n "${AGENT[$algo]:-}" ]] || { echo "unknown algorithm: $algo (ppo, sac)" >&2; exit 2; }
+done
 
 # ---------------------------------------------------------------- preflight
 fail() { echo "[training.sh] ERROR: $*" >&2; exit 1; }
@@ -109,6 +120,7 @@ printf "algo\tseed\ttrain\teval\tvideo\ttrain_min\trun_dir\n" > "$MANIFEST"
     echo "mode:     $([[ $SMOKE -eq 1 ]] && echo smoke || echo full)"
     echo "task:     $TASK"
     echo "seeds:    ${SEEDS[*]}"
+    echo "algos:    ${ALGOS[*]}"
     echo "num_envs: ppo=${NUM_ENVS[ppo]} sac=${NUM_ENVS[sac]}"
     nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null \
         | sed 's/^/gpu:      /'

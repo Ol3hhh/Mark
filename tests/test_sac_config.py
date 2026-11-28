@@ -136,7 +136,7 @@ def test_sac_yaml_skrl2_schema_and_vram_budget(
     trainer = cfg["trainer"]
     assert trainer["class"] == "SequentialTrainer"
     ppo_steps = int(ppo["max_iterations"]) * int(ppo["num_steps_per_env"])
-    if stage == "mark_v1":
+    if stage in ("mark_v1", "mark_v2"):
         # Thesis protocol (training.sh): PPO 2048 envs vs SAC 1024 envs at an equal
         # env-step budget, checkpointed on the same env-step grid.
         assert (
@@ -149,8 +149,6 @@ def test_sac_yaml_skrl2_schema_and_vram_budget(
             * int(ppo["num_steps_per_env"])
             * THESIS_PPO_NUM_ENVS
         )
-    elif stage == "mark_v2":
-        assert trainer["timesteps"] == 3 * ppo_steps
     else:
         assert agent["target_entropy"] == pytest.approx(-0.5 * act_dim)
         assert trainer["timesteps"] == ppo_steps
@@ -215,7 +213,7 @@ def test_mark_v2_sac_policy_action_bound_and_entropy_targets():
     assert cfg["agent"]["learning_rate"] == pytest.approx([1.0e-4, 1.5e-4, 1.5e-4])
     assert cfg["agent"]["rewards_shaper_scale"] == pytest.approx(2.5)
     assert cfg["memory"]["memory_size"] == 4000
-    assert cfg["trainer"]["timesteps"] == 72000
+    assert cfg["trainer"]["timesteps"] == 96000  # thesis budget (= v1)
 
 
 def test_mark_v3_sac_balance_infra_and_no_biped_extras():
