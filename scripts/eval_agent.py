@@ -7,12 +7,16 @@ checkpoint of one training run under identical conditions:
 
 * the training MDP (same rewards, terminations, observation noise, episode length),
   but **curriculum disabled** and a **fixed forward-velocity command** per level;
+* command-free balance tasks (mark_v3) instead get one level per **reset-perturbation
+  scale**: the ``reset_base`` event ranges of the training cfg multiplied by the
+  scale (1 = training disturbance, 2 / 3 = robustness beyond it, never trained on),
+  with the same seeded start states for every checkpoint and run;
 * **deterministic actions** (PPO: Gaussian mean; SAC: ``limit * tanh(mean)``);
 * ``num_envs`` parallel robots = one episode each, started together from reset;
 * the same eval seed for every run.
 
 Results go to ``<run_dir>/eval/eval.json`` and ``eval.csv`` (one row per
-checkpoint x command level), written after every checkpoint so partial results
+checkpoint x level), written after every checkpoint so partial results
 survive a crash. :func:`record_video` writes ``<run_dir>/eval/video.mp4``.
 
 Mode-module pattern: plain functions taking an already-created ``env``; the Isaac Sim
@@ -55,6 +59,14 @@ FOOT_SENSORS = ("left_foot_contact", "right_foot_contact")
 VIDEO_EYE = (2.0, 6.5, 0.3)
 VIDEO_LOOKAT = (0.0, 0.0, -0.4)
 VIDEO_RESOLUTION = (1280, 720)
+# Balance tasks (mark_v3): the root is the wheel axle (~0.37 m), the head ~2 m higher.
+BALANCE_VIDEO_EYE = (2.0, 6.5, 1.0)
+BALANCE_VIDEO_LOOKAT = (0.0, 0.0, 0.7)
+# Reset-perturbation levels of command-free balance tasks (see module docstring).
+PERTURB_EVENT = "reset_base"
+PERTURB_RANGE_KEYS = ("pose_range", "velocity_range")
+DEFAULT_PERTURB_SCALES: tuple[float, ...] = (1.0, 2.0, 3.0)
+DEFAULT_VIDEO_PERTURB_SCALE = 1.0
 
 _CKPT_PATTERNS = {
     "ppo": (re.compile(r"^model_(\d+)\.pt$"), ""),
@@ -76,6 +88,26 @@ def parse_levels(spec: str | None) -> tuple[float, ...]:
     if not spec:
         return DEFAULT_EVAL_LEVELS
     return tuple(float(x) for x in spec.split(",") if x.strip())
+
+
+def parse_scales(spec: str | None) -> tuple[float, ...]:
+    """``"1,2,3"`` -> ``(1.0, 2.0, 3.0)``; empty / None -> defaults (all must be >= 0)."""
+    if not spec:
+        return DEFAULT_PERTURB_SCALES
+    scales = tuple(float(x) for x in spec.split(",") if x.strip())
+    if not scales or any(x < 0.0 for x in scales):
+        raise ValueError(f"perturbation scales must be >= 0: {spec!r}")
+    return scales
+
+
+def scale_ranges(ranges: dict, scale: float) -> dict:
+    """``{"pitch": (-0.15, 0.15), ...}`` with every bound multiplied by ``scale``."""
+    return {k: (float(lo) * scale, float(hi) * scale) for k, (lo, hi) in ranges.items()}
+
+
+def perturb_seed(scale: float) -> int:
+    """Torch seed for one perturbation level: identical start states in every run."""
+    return EVAL_SEED + int(round(scale * 1000))
 
 
 def list_checkpoints(run_dir: str | Path, algo: str) -> list[tuple[int, Path]]:
@@ -110,10 +142,15 @@ def select_checkpoints(
 
 
 def flatten_record(record: dict) -> dict:
-    """Nested ``episode_reward`` dict -> ``rew/<term>`` columns for CSV."""
-    flat = {k: v for k, v in record.items() if k != "episode_reward"}
+    """Nested ``episode_reward`` / ``terminations`` dicts -> ``rew/<term>`` /
+    ``term/<term>`` columns for CSV."""
+    flat = {
+        k: v for k, v in record.items() if k not in ("episode_reward", "terminations")
+    }
     for term, value in (record.get("episode_reward") or {}).items():
         flat[f"rew/{term}"] = value
+    for term, value in (record.get("terminations") or {}).items():
+        flat[f"term/{term}"] = value
     return flat
 
 
@@ -167,11 +204,12 @@ def prepare_eval_env_cfg(
     if command is not None:
         command.rel_standing_envs = 0.0
     if video:
+        balance = command is None
         env_cfg.viewer.origin_type = "asset_root"
         env_cfg.viewer.asset_name = "robot"
         env_cfg.viewer.env_index = 0
-        env_cfg.viewer.eye = VIDEO_EYE
-        env_cfg.viewer.lookat = VIDEO_LOOKAT
+        env_cfg.viewer.eye = BALANCE_VIDEO_EYE if balance else VIDEO_EYE
+        env_cfg.viewer.lookat = BALANCE_VIDEO_LOOKAT if balance else VIDEO_LOOKAT
         env_cfg.viewer.resolution = VIDEO_RESOLUTION
 
 
@@ -263,18 +301,54 @@ def _make_policy(env, algo: str, agent_cfg):
 # ---------------------------------------------------------------------------
 
 
+def has_velocity_command(base_env) -> bool:
+    """False for command-free tasks (e.g. mark_v3 stationary unicycle balance)."""
+    manager = getattr(base_env, "command_manager", None)
+    return manager is not None and COMMAND_NAME in manager.active_terms
+
+
+_BASE_PERTURB_RANGES: dict[int, dict] = {}
+
+
+def set_perturb_scale(base_env, scale: float) -> None:
+    """Scale the training ``reset_base`` ranges (remembered on first use) by ``scale``."""
+    term = base_env.event_manager.get_term_cfg(PERTURB_EVENT)
+    base = _BASE_PERTURB_RANGES.setdefault(
+        id(base_env),
+        {k: copy.deepcopy(term.params[k]) for k in PERTURB_RANGE_KEYS},
+    )
+    for key in PERTURB_RANGE_KEYS:
+        term.params[key] = scale_ranges(base[key], scale)
+
+
+def base_perturb_ranges(base_env) -> dict:
+    term = base_env.event_manager.get_term_cfg(PERTURB_EVENT)
+    return _BASE_PERTURB_RANGES.get(
+        id(base_env), {k: copy.deepcopy(term.params[k]) for k in PERTURB_RANGE_KEYS}
+    )
+
+
 def _set_forward_command(base_env, vx: float) -> None:
+    if not has_velocity_command(base_env):
+        return
     term = base_env.command_manager.get_term(COMMAND_NAME)
     term.cfg.ranges.lin_vel_x = (float(vx), float(vx))
 
 
 @torch.inference_mode()
-def rollout_level(policy, vx: float) -> dict:
-    """Run one episode per env at forward command ``vx`` and aggregate metrics."""
+def rollout_level(policy, vx: float, perturb_scale: float | None = None) -> dict:
+    """Run one episode per env at forward command ``vx`` and aggregate metrics.
+
+    With ``perturb_scale`` the reset disturbance is scaled and the torch RNG is
+    re-seeded first, so every checkpoint / run starts from the same states.
+    """
     from isaaclab.utils.math import quat_apply_inverse, yaw_quat
 
     base_env = policy.env.unwrapped
     _set_forward_command(base_env, vx)
+    if perturb_scale is not None:
+        set_perturb_scale(base_env, perturb_scale)
+        torch.manual_seed(perturb_seed(perturb_scale))
     policy.reset()
 
     robot = base_env.scene["robot"]
@@ -292,9 +366,16 @@ def rollout_level(policy, vx: float) -> dict:
             sensors = []
             break
 
+    # Command-free tasks are scored against a zero (stand still) command.
+    has_command = has_velocity_command(base_env)
+    zero_cmd = torch.zeros(n, 3, device=dev)
+
     rm = base_env.reward_manager
     term_names = list(rm.active_terms)
     step_reward = getattr(rm, "_step_reward", None)
+    tm = base_env.termination_manager
+    done_names = list(tm.active_terms)
+    done_counts = torch.zeros(len(done_names), device=dev)
 
     def zeros() -> torch.Tensor:
         return torch.zeros(n, device=dev)
@@ -342,11 +423,19 @@ def rollout_level(policy, vx: float) -> dict:
             rew_sums += step_reward * step_dt * alive.unsqueeze(1)
         ep_len += alive.float()
         fell |= alive & terminated
+        ended = alive & done
+        if ended.any():
+            for i, name in enumerate(done_names):
+                done_counts[i] += (tm.get_term(name).bool() & ended).sum()
 
         # Post-step robot state of done envs already belongs to the next episode.
         valid = alive & ~done
         vf = valid.float()
-        cmd = base_env.command_manager.get_command(COMMAND_NAME)
+        cmd = (
+            base_env.command_manager.get_command(COMMAND_NAME)
+            if has_command
+            else zero_cmd
+        )
         vel_yaw = quat_apply_inverse(
             yaw_quat(robot.data.root_quat_w), robot.data.root_lin_vel_w
         )
@@ -426,6 +515,10 @@ def rollout_level(policy, vx: float) -> dict:
         "flight_fraction": pooled("flight") if sensors else None,
         "gait_metric": gait_metric,
         "episode_reward": episode_reward if step_reward is not None else {},
+        # Fraction of episodes ended by each termination term (time_out = survived).
+        "terminations": {
+            name: float(done_counts[i]) / n for i, name in enumerate(done_names)
+        },
         "robot_mass_kg": mass,
     }
 
@@ -458,8 +551,14 @@ def eval_agent(
     run_dir: str,
     checkpoints: str = "all",
     levels: tuple[float, ...] = DEFAULT_EVAL_LEVELS,
+    perturb_scales: tuple[float, ...] | None = None,
 ) -> list[dict]:
-    """Evaluate the selected checkpoints of ``run_dir`` at every command level."""
+    """Evaluate the selected checkpoints of ``run_dir`` at every level.
+
+    Velocity tasks: one level per forward command in ``levels``. Command-free balance
+    tasks: one level per reset-perturbation scale (``perturb_scales``, default
+    :data:`DEFAULT_PERTURB_SCALES`).
+    """
     run_dir, algo, info = _run_context(run_dir, agent_entry_point)
     ckpts = select_checkpoints(list_checkpoints(run_dir, algo), checkpoints)
     if not ckpts:
@@ -467,6 +566,13 @@ def eval_agent(
 
     policy = _make_policy(env, algo, _load_run_agent_cfg(run_dir, algo, agent_cfg))
     base_env = policy.env.unwrapped
+    scales: tuple[float | None, ...] = (None,)
+    if not has_velocity_command(base_env):
+        levels = (0.0,)
+        scales = tuple(perturb_scales or DEFAULT_PERTURB_SCALES)
+        print(f"[eval] balance task: reset-perturbation scales {list(scales)}")
+    elif perturb_scales:
+        print("[eval] velocity task: ignoring --eval_perturb_scales")
     steps_per = info.get("env_steps_per_log_step")
     meta = {
         "run_name": run_dir.name,
@@ -480,6 +586,13 @@ def eval_agent(
         "num_envs": base_env.num_envs,
         "episode_length_s": float(base_env.max_episode_length_s),
         "levels": list(levels),
+        "perturb_scales": None if scales == (None,) else list(scales),
+        "perturb_base_ranges": None
+        if scales == (None,)
+        else {
+            k: {n: list(r) for n, r in v.items()}
+            for k, v in base_perturb_ranges(base_env).items()
+        },
         "deterministic_actions": True,
         "observation_noise": bool(
             getattr(base_env.cfg.observations.policy, "enable_corruption", False)
@@ -496,24 +609,29 @@ def eval_agent(
             log_step_to_env_steps(algo, index, int(steps_per)) if steps_per else None
         )
         for vx in levels:
-            t0 = time.time()
-            metrics = rollout_level(policy, vx)
-            records.append(
-                {
-                    "algo": algo,
-                    "seed": info.get("seed"),
-                    "run_name": run_dir.name,
-                    "checkpoint": path.name,
-                    "log_step": index,
-                    "env_steps": env_steps,
-                    "command_vx": vx,
-                    **metrics,
-                }
-            )
-            print(
-                f"[eval] {path.name} vx={vx:+.2f} survival={metrics['survival_rate']:.3f} "
-                f"vel_err={metrics['vel_error_xy']:.3f} ({time.time() - t0:.1f}s)"
-            )
+            for scale in scales:
+                t0 = time.time()
+                metrics = rollout_level(policy, vx, scale)
+                level = {"command_vx": vx}
+                if scale is not None:
+                    level["perturb_scale"] = scale
+                records.append(
+                    {
+                        "algo": algo,
+                        "seed": info.get("seed"),
+                        "run_name": run_dir.name,
+                        "checkpoint": path.name,
+                        "log_step": index,
+                        "env_steps": env_steps,
+                        **level,
+                        **metrics,
+                    }
+                )
+                tag = f"scale={scale:.2f}" if scale is not None else f"vx={vx:+.2f}"
+                print(
+                    f"[eval] {path.name} {tag} survival={metrics['survival_rate']:.3f} "
+                    f"vel_err={metrics['vel_error_xy']:.3f} ({time.time() - t0:.1f}s)"
+                )
         write_eval_outputs(out_dir, meta, records)
     print(f"[eval] wrote {out_dir / 'eval.json'} ({len(records)} records)")
     return records
@@ -543,6 +661,12 @@ def record_video(
     policy = _make_policy(env, algo, _load_run_agent_cfg(run_dir, algo, agent_cfg))
     policy.load(path)
     base_env = policy.env.unwrapped
+    scale = None
+    if not has_velocity_command(base_env):
+        vx = 0.0
+        scale = DEFAULT_VIDEO_PERTURB_SCALE
+        set_perturb_scale(base_env, scale)
+        torch.manual_seed(perturb_seed(scale))
     _set_forward_command(base_env, vx)
     policy.reset()
 
@@ -570,6 +694,7 @@ def record_video(
             {
                 "checkpoint": path.name,
                 "command_vx": vx,
+                "perturb_scale": scale,
                 "fps": fps,
                 "frames": len(frames),
             },

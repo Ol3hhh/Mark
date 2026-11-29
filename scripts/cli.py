@@ -98,6 +98,15 @@ parser.add_argument(
     help="Comma-separated forward-velocity commands [m/s] (default: 0,-0.3,-0.6,-1.0).",
 )
 parser.add_argument(
+    "--eval_perturb_scales",
+    type=str,
+    default=None,
+    help=(
+        "Balance tasks without a velocity command (mark_v3): comma-separated "
+        "multipliers of the training reset disturbance (default: 1,2,3)."
+    ),
+)
+parser.add_argument(
     "--eval_episode_s",
     type=float,
     default=None,

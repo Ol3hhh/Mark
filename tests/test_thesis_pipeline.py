@@ -76,6 +76,40 @@ def test_parse_levels(eval_mod):
     assert eval_mod.parse_levels("0, -0.3,-1") == (0.0, -0.3, -1.0)
 
 
+def test_parse_and_apply_perturbation_scales(eval_mod):
+    assert eval_mod.parse_scales(None) == eval_mod.DEFAULT_PERTURB_SCALES == (1, 2, 3)
+    assert eval_mod.parse_scales("1, 2.5") == (1.0, 2.5)
+    with pytest.raises(ValueError):
+        eval_mod.parse_scales("-1")
+    ranges = {"pitch": (-0.15, 0.15), "x": (-0.3, 0.3), "y": (0.0, 0.0)}
+    assert eval_mod.scale_ranges(ranges, 2.0) == {
+        "pitch": (-0.3, 0.3),
+        "x": (-0.6, 0.6),
+        "y": (0.0, 0.0),
+    }
+    assert eval_mod.perturb_seed(1.0) != eval_mod.perturb_seed(2.0)
+    assert eval_mod.perturb_seed(2.0) == eval_mod.perturb_seed(2.0)
+
+
+def test_set_perturb_scale_scales_from_the_training_ranges(eval_mod):
+    from types import SimpleNamespace
+
+    term = SimpleNamespace(
+        params={
+            "pose_range": {"pitch": (-0.15, 0.15)},
+            "velocity_range": {"x": (-0.3, 0.3)},
+        }
+    )
+    env = SimpleNamespace(
+        event_manager=SimpleNamespace(get_term_cfg=lambda name: term)
+    )
+    eval_mod.set_perturb_scale(env, 3.0)
+    eval_mod.set_perturb_scale(env, 2.0)  # relative to training, not cumulative
+    assert term.params["pose_range"]["pitch"] == pytest.approx((-0.3, 0.3))
+    assert term.params["velocity_range"]["x"] == pytest.approx((-0.6, 0.6))
+    assert eval_mod.base_perturb_ranges(env)["pose_range"]["pitch"] == (-0.15, 0.15)
+
+
 def test_list_and_select_checkpoints(tmp_path, eval_mod):
     for it in (0, 100, 200, 1999):
         (tmp_path / f"model_{it}.pt").touch()
@@ -98,11 +132,17 @@ def test_list_and_select_checkpoints(tmp_path, eval_mod):
 
 
 def test_flatten_record_and_outputs(tmp_path, eval_mod):
-    rec = {"algo": "sac", "survival_rate": 1.0, "episode_reward": {"alive": 0.5}}
+    rec = {
+        "algo": "sac",
+        "survival_rate": 1.0,
+        "episode_reward": {"alive": 0.5},
+        "terminations": {"time_out": 1.0},
+    }
     assert eval_mod.flatten_record(rec) == {
         "algo": "sac",
         "survival_rate": 1.0,
         "rew/alive": 0.5,
+        "term/time_out": 1.0,
     }
     eval_mod.write_eval_outputs(tmp_path / "eval", {"algo": "sac"}, [rec])
     data = json.loads((tmp_path / "eval" / "eval.json").read_text())
@@ -291,3 +331,102 @@ def test_compare_runs_end_to_end(tmp_path):
     assert "Zwrot epizodu (trening)" in table and "| tak |" in table
     assert "v_x = -1.0 m/s" in table.split("## ")[1]
     assert "„chodzi” we wszystkich kolejnych" in table
+
+
+def _write_fake_balance_run(root: Path, algo: str, seed: int, power: float) -> Path:
+    """mark_v3-like run: no velocity / curriculum tags, eval levels = perturb scales."""
+    from torch.utils.tensorboard import SummaryWriter
+
+    run = root / algo / f"2026-11-29_00-00-0{seed % 10}_{algo}_seed{seed}"
+    run.mkdir(parents=True)
+    per = 100 if algo == "ppo" else 10
+    log_steps = range(100) if algo == "ppo" else range(10, 1001, 10)
+    writer = SummaryWriter(log_dir=str(run))
+    for k, step in enumerate(log_steps):
+        tag_ret = (
+            "Train/mean_reward" if algo == "ppo" else "Reward / Total reward (mean)"
+        )
+        writer.add_scalar(tag_ret, 20.0 * k / 99, step)
+        writer.add_scalar("Episode_Termination/time_out", k / 99, step)
+    writer.close()
+    (run / "run_info.json").write_text(
+        json.dumps(
+            {
+                "algo": algo,
+                "seed": seed,
+                "run_name": run.name,
+                "finished": True,
+                "wall_clock_s": 600.0,
+                "env_steps_per_log_step": per,
+                "planned_env_steps": 10_000,
+            }
+        )
+    )
+    records = []
+    ckpts = (24, 49, 74, 99) if algo == "ppo" else (250, 500, 750, 1000)
+    for j, ckpt_step in enumerate(ckpts):
+        env_steps = (ckpt_step + 1) * per if algo == "ppo" else ckpt_step * per
+        for scale in (1.0, 2.0, 3.0):
+            survival = min(1.0, 0.6 + 0.12 * j) / scale
+            records.append(
+                {
+                    "algo": algo,
+                    "seed": seed,
+                    "run_name": run.name,
+                    "env_steps": env_steps,
+                    "command_vx": 0.0,
+                    "perturb_scale": scale,
+                    "survival_rate": survival,
+                    "mean_vx": 0.0,
+                    "vel_error_xy": 0.05,
+                    "mean_power_w": power * scale,
+                    "episode_reward": {"alive": 0.5},
+                    "terminations": {
+                        "time_out": survival,
+                        "excessive_tilt": 1.0 - survival,
+                    },
+                }
+            )
+    (run / "eval").mkdir()
+    (run / "eval" / "eval.json").write_text(json.dumps({"records": records}))
+    return run
+
+
+def test_balance_criterion_first_and_sustained():
+    import pandas as pd
+
+    evals = pd.DataFrame(
+        {
+            "run_name": ["r"] * 4,
+            "env_steps": [1.0, 2.0, 3.0, 4.0],
+            "perturb_scale": [1.0] * 4,
+            "survival_rate": [0.5, 0.95, 0.85, 0.92],
+        }
+    )
+    assert compare_runs.is_balance_profile(evals)
+    first, sustained = compare_runs.eval_steps_to_balance(evals, 1.0)
+    assert first == {"r": 2.0} and sustained == {"r": 4.0}
+    assert not compare_runs.is_balance_profile(evals.drop(columns="perturb_scale"))
+
+
+def test_compare_runs_balance_profile_end_to_end(tmp_path):
+    pytest.importorskip("tensorboard")
+    pytest.importorskip("pandas")
+    pytest.importorskip("matplotlib")
+    for algo, power in (("ppo", 30.0), ("sac", 55.0)):
+        for seed in (42, 100, 3):
+            _write_fake_balance_run(tmp_path, algo, seed, power + seed / 100)
+
+    assert compare_runs.main(["--root", str(tmp_path), "--grid", "1000"]) == 0
+    out = tmp_path / "summary"
+    for name in ("table.md", "eval_curves.png", "robustness.png", "robustness.pdf"):
+        assert (out / name).is_file(), name
+    table = (out / "table.md").read_text()
+    sections = table.split("## ")
+    assert sections[1].startswith("Odporność")
+    assert "Zaburzenie 3× ↑" in sections[1]
+    assert "1× treningowego (jak w treningu)" in sections[2]
+    assert "Upadki: excessive_tilt" in sections[2]
+    # velocity / gait rows are dropped for a balance task
+    assert "Koszt transportu" not in table and "Poziom curriculum" not in table
+    assert "„balansuje” we wszystkich kolejnych" in table

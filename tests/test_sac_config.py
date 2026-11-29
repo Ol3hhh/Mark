@@ -131,27 +131,20 @@ def test_sac_yaml_skrl2_schema_and_vram_budget(
     assert mem["class"] == "RandomMemory"
     assert 256 <= mem["memory_size"] <= (8192 if stage == "mark_v1" else 4096)
 
-    # Biped stages budget multi-level lin_vel_x curriculum above 1× PPO steps;
-    # mark_v3 balance keeps 1× PPO env-steps (no velocity curriculum).
+    # Thesis protocol (training.sh) for every stage: PPO 2048 envs vs SAC 1024 envs
+    # at an equal env-step budget, checkpointed on the same env-step grid.
     trainer = cfg["trainer"]
     assert trainer["class"] == "SequentialTrainer"
     ppo_steps = int(ppo["max_iterations"]) * int(ppo["num_steps_per_env"])
-    if stage in ("mark_v1", "mark_v2"):
-        # Thesis protocol (training.sh): PPO 2048 envs vs SAC 1024 envs at an equal
-        # env-step budget, checkpointed on the same env-step grid.
-        assert (
-            trainer["timesteps"] * THESIS_SAC_NUM_ENVS
-            == ppo_steps * THESIS_PPO_NUM_ENVS
-        )
-        assert (
-            agent["experiment"]["checkpoint_interval"] * THESIS_SAC_NUM_ENVS
-            == int(ppo["save_interval"])
-            * int(ppo["num_steps_per_env"])
-            * THESIS_PPO_NUM_ENVS
-        )
-    else:
+    assert trainer["timesteps"] * THESIS_SAC_NUM_ENVS == ppo_steps * THESIS_PPO_NUM_ENVS
+    assert (
+        agent["experiment"]["checkpoint_interval"] * THESIS_SAC_NUM_ENVS
+        == int(ppo["save_interval"])
+        * int(ppo["num_steps_per_env"])
+        * THESIS_PPO_NUM_ENVS
+    )
+    if stage == "mark_v3":
         assert agent["target_entropy"] == pytest.approx(-0.5 * act_dim)
-        assert trainer["timesteps"] == ppo_steps
     if stage in ("mark_v1", "mark_v2"):
         assert cfg["extras"]["squash_action_limit"] == pytest.approx(2.5)
         assert cfg["extras"]["critic_layer_norm"] is True
@@ -255,9 +248,7 @@ def test_mark_v3_sac_balance_infra_and_no_biped_extras():
     assert agent["observation_preprocessor"] is None
     assert agent["experiment"]["directory"] == "mark_v3_balance_sac"
     assert cfg["memory"]["memory_size"] == 4000
-    assert cfg["trainer"]["timesteps"] == int(ppo["max_iterations"]) * int(
-        ppo["num_steps_per_env"]
-    )
+    assert cfg["trainer"]["timesteps"] == 96000  # thesis budget (= v1, v2)
 
 
 def test_sac_experiment_directories_are_unique_across_stages():

@@ -15,6 +15,7 @@ from eval_agent import (
     DEFAULT_VIDEO_NUM_ENVS,
     eval_agent,
     parse_levels,
+    parse_scales,
     prepare_eval_env_cfg,
     record_video,
 )
@@ -134,6 +135,11 @@ def main(env_cfg, agent_cfg):
             run_dir=args_cli.eval_run_dir,
             checkpoints=args_cli.eval_checkpoints,
             levels=parse_levels(args_cli.eval_levels),
+            perturb_scales=(
+                parse_scales(args_cli.eval_perturb_scales)
+                if args_cli.eval_perturb_scales
+                else None
+            ),
         )
     elif args_cli.task in (
         "Mark-Flat-v1-Train",

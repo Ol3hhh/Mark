@@ -17,10 +17,16 @@ Output (``<root>/summary/``):
 * ``train_summary.csv`` per run: mean of the last ``--last_frac`` of the budget,
   env steps to reach the top curriculum level, wall-clock
 * ``eval_curves.csv``   deterministic eval of every checkpoint (long format)
-* ``eval_summary.csv``  per run x command: final checkpoint within the budget
+* ``eval_summary.csv``  per run x level: final checkpoint within the budget
 * ``table.md``          mean ± std (min–max) over seeds, SAC−PPO difference and
   whether the seed ranges are disjoint
 * ``learning_curves.{png,pdf}``, ``eval_curves.{png,pdf}``
+* balance tasks only (eval levels = reset-perturbation scales, mark_v3):
+  ``robustness.{png,pdf}`` (final checkpoint vs disturbance scale)
+
+Two eval profiles are detected from the records: **velocity** (levels = forward
+command ``command_vx``, criterion "walks the command") and **balance** (levels =
+``perturb_scale``, criterion "balances" = survival only).
 """
 
 from __future__ import annotations
@@ -128,6 +134,20 @@ EVAL_METRICS: tuple[tuple[str, str, float, int, str], ...] = (
     ("double_support_fraction", "Podwójne podparcie [%]", 100.0, 1, ""),
     ("return", "Zwrot epizodu (eval)", 1.0, 1, "↑"),
 )
+
+# Balance profile (mark_v3): the level is the reset-perturbation scale; velocity,
+# gait and transport metrics are meaningless for a stationary unicycle.
+BALANCE_EVAL_METRICS: tuple[tuple[str, str, float, int, str], ...] = (
+    ("survival_rate", "Próby bez upadku [%]", 100.0, 1, "↑"),
+    ("episode_length_s", "Średni czas do upadku lub końca epizodu [s]", 1.0, 2, "↑"),
+    ("vel_error_xy", "Średnia prędkość dryfu w poziomie [m/s]", 1.0, 3, "↓"),
+    ("lateral_drift_m", "Przesunięcie boczne po epizodzie [m]", 1.0, 3, "↓"),
+    ("mean_power_w", "Średnia moc mechaniczna [W]", 1.0, 1, "↓"),
+    ("action_rate", "Zmienność akcji ‖Δa‖²", 1.0, 4, "↓"),
+    ("return", "Zwrot epizodu (eval)", 1.0, 1, "↑"),
+)
+TERM_PREFIX = "term/"
+TIME_OUT_TERM = "time_out"
 
 CURVE_PANELS = ("return", "time_out", "vel_error_xy", "curriculum_level")
 # Discrete step signals: plotted without moving-average smoothing.
@@ -381,8 +401,14 @@ def build_tables(
         train_rows.append(row)
 
         for rec in load_eval(run["run_dir"]):
-            rec = {k: v for k, v in rec.items() if k != "episode_reward"}
-            eval_rows.append(rec)
+            flat = {
+                k: v
+                for k, v in rec.items()
+                if k not in ("episode_reward", "terminations")
+            }
+            for term, value in (rec.get("terminations") or {}).items():
+                flat[f"{TERM_PREFIX}{term}"] = value
+            eval_rows.append(flat)
 
     curves = pd.DataFrame(curve_rows)
     train = pd.DataFrame(train_rows)
@@ -435,10 +461,61 @@ def eval_steps_to_walk(evals, level: float) -> tuple[dict, dict]:
     return first, sustained
 
 
+# "Balances": survives the (scaled) reset disturbance in enough deterministic trials.
+BALANCE_MIN_SURVIVAL = 0.9
+
+
+def is_balance_profile(evals) -> bool:
+    """Eval records carry reset-perturbation scales (command-free balance task)."""
+    return (
+        not evals.empty
+        and "perturb_scale" in evals.columns
+        and evals["perturb_scale"].notna().any()
+    )
+
+
+def level_column(evals) -> str:
+    return "perturb_scale" if is_balance_profile(evals) else "command_vx"
+
+
+def eval_steps_to_balance(evals, scale: float) -> tuple[dict, dict]:
+    """run_name -> env steps to the first / the sustained "balances" checkpoint."""
+    first, sustained = {}, {}
+    if not is_balance_profile(evals) or "survival_rate" not in evals.columns:
+        return first, sustained
+    sub = evals[np.isclose(evals["perturb_scale"].astype(float), scale)]
+    for name, grp in sub.groupby("run_name"):
+        ok = grp["survival_rate"].to_numpy(dtype=np.float64) >= BALANCE_MIN_SURVIVAL
+        first[name] = first_crossing(grp["env_steps"], ok.astype(float), 1.0)
+        sustained[name] = first_sustained(grp["env_steps"], ok)
+    return first, sustained
+
+
+def termination_labels(evals) -> list[tuple[str, str]]:
+    """``(column, label)`` for every fall cause seen in the records (not time_out)."""
+    cols = sorted(
+        c
+        for c in evals.columns
+        if c.startswith(TERM_PREFIX) and c != f"{TERM_PREFIX}{TIME_OUT_TERM}"
+    )
+    return [(c, f"Upadki: {c[len(TERM_PREFIX):]} [% prób] ↓") for c in cols]
+
+
+def scale_label(scale: float) -> str:
+    note = "jak w treningu" if math.isclose(scale, 1.0) else (
+        "poza zakresem treningu" if scale > 1.0 else "słabsze niż w treningu"
+    )
+    return f"{scale:g}× treningowego ({note})"
+
+
 def _algo_values(df, key, algo, scale=1.0):
     if df.empty or key not in df.columns:
         return []
     return list(df.loc[df["algo"] == algo, key].astype(float) * scale)
+
+
+def _has_values(ppo_vals, sac_vals) -> bool:
+    return bool(describe(ppo_vals)["n"] or describe(sac_vals)["n"])
 
 
 def _table_row(label: str, ppo_vals, sac_vals, digits: int) -> str:
@@ -479,30 +556,57 @@ def render_table(
         ),
         "",
     ]
-    for level in [headline] + [lv for lv in levels if not math.isclose(lv, headline)]:
-        if eval_final.empty:
-            break
-        sub = eval_final[np.isclose(eval_final["command_vx"], level)]
-        if sub.empty:
-            continue
+    balance = is_balance_profile(evals)
+    level_col = level_column(evals)
+    if balance and not eval_final.empty and len(levels) > 1:
         lines += [
-            (
-                f"## Ewaluacja deterministyczna, v_x = {level:+.1f} m/s "
-                "(ostatni checkpoint w budżecie)"
-            ),
+            "## Odporność: próby bez upadku [%] vs siła zaburzenia startowego "
+            "(ostatni checkpoint w budżecie)",
+            "",
+            "Skala mnoży zakresy losowego przechyłu i pchnięcia przy starcie epizodu "
+            "(1× = jak w treningu; większe skale nie występowały w treningu).",
             "",
             header,
         ]
-        for key, label, scale, digits, better in EVAL_METRICS:
-            label = f"{label} {better}".strip()
+        for level in levels:
+            sub = eval_final[np.isclose(eval_final[level_col].astype(float), level)]
             lines.append(
                 _table_row(
-                    label,
-                    _algo_values(sub, key, "ppo", scale),
-                    _algo_values(sub, key, "sac", scale),
-                    digits,
+                    f"Zaburzenie {level:g}× ↑",
+                    _algo_values(sub, "survival_rate", "ppo", 100.0),
+                    _algo_values(sub, "survival_rate", "sac", 100.0),
+                    1,
                 )
             )
+        lines.append("")
+    metrics = BALANCE_EVAL_METRICS if balance else EVAL_METRICS
+    for level in [headline] + [lv for lv in levels if not math.isclose(lv, headline)]:
+        if eval_final.empty:
+            break
+        sub = eval_final[np.isclose(eval_final[level_col].astype(float), level)]
+        if sub.empty:
+            continue
+        title = (
+            f"zaburzenie startowe {scale_label(level)}"
+            if balance
+            else f"v_x = {level:+.1f} m/s"
+        )
+        lines += [
+            f"## Ewaluacja deterministyczna, {title} (ostatni checkpoint w budżecie)",
+            "",
+            header,
+        ]
+        rows = [(k, f"{lab} {b}".strip(), sc, d) for k, lab, sc, d, b in metrics]
+        if balance:
+            rows += [(col, lab, 100.0, 1) for col, lab in termination_labels(sub)]
+        for key, label, scale, digits in rows:
+            ppo_vals = _algo_values(sub, key, "ppo", scale)
+            sac_vals = _algo_values(sub, key, "sac", scale)
+            if balance and not _has_values(ppo_vals, sac_vals):
+                continue
+            if key.startswith(TERM_PREFIX) and not any(ppo_vals + sac_vals):
+                continue  # fall cause never seen at this level
+            lines.append(_table_row(label, ppo_vals, sac_vals, digits))
         lines.append("")
 
     lines += [
@@ -512,14 +616,11 @@ def render_table(
     ]
     for metric in TRAIN_METRICS:
         label = f"{metric.label} {metric.better}".strip()
-        lines.append(
-            _table_row(
-                label,
-                _algo_values(train, metric.key, "ppo"),
-                _algo_values(train, metric.key, "sac"),
-                metric.digits,
-            )
-        )
+        ppo_vals = _algo_values(train, metric.key, "ppo")
+        sac_vals = _algo_values(train, metric.key, "sac")
+        if balance and not _has_values(ppo_vals, sac_vals):
+            continue  # velocity / curriculum / gait tags do not exist for balance
+        lines.append(_table_row(label, ppo_vals, sac_vals, metric.digits))
     lines += ["", "## Efektywność próbkowania i czas", "", header]
     if "reached_top_level_pct" in train.columns:
         lines.append(
@@ -539,19 +640,29 @@ def render_table(
                 1,
             )
         )
-    has_walk_cols = {"survival_rate", "mean_vx"} <= set(evals.columns)
-    first, sustained = (
-        eval_steps_to_walk(evals, headline) if has_walk_cols else ({}, {})
-    )
+    if balance:
+        first, sustained = eval_steps_to_balance(evals, headline)
+        word = "balansuje"
+        crit_def = (
+            f"≥ {BALANCE_MIN_SURVIVAL:.0%} prób bez upadku przy zaburzeniu "
+            f"startowym {headline:g}×"
+        )
+    else:
+        has_walk_cols = {"survival_rate", "mean_vx"} <= set(evals.columns)
+        first, sustained = (
+            eval_steps_to_walk(evals, headline) if has_walk_cols else ({}, {})
+        )
+        word = "chodzi"
+        crit_def = (
+            f"≥ {WALK_MIN_SURVIVAL:.0%} prób bez upadku i odchyłka średniej v_x od "
+            f"komendy ≤ {WALK_MAX_VX_ERROR} m/s, eval v_x = {headline:+.1f}"
+        )
     name_algo = dict(zip(train["run_name"], train["algo"]))
-    walk_def = (
-        f"≥ {WALK_MIN_SURVIVAL:.0%} prób bez upadku i odchyłka średniej v_x od komendy ≤ "
-        f"{WALK_MAX_VX_ERROR} m/s, eval v_x = {headline:+.1f}"
-    )
     for label, reach in (
-        (f"Kroki do pierwszego checkpointu „chodzi” ({walk_def}) [mln] ↓", first),
+        (f"Kroki do pierwszego checkpointu „{word}” ({crit_def}) [mln] ↓", first),
         (
-            "Kroki, od których „chodzi” we wszystkich kolejnych checkpointach [mln] ↓",
+            f"Kroki, od których „{word}” we wszystkich kolejnych checkpointach "
+            "[mln] ↓",
             sustained,
         ),
     ):
@@ -591,7 +702,7 @@ def _style_axes(ax, title: str, ylabel: str = "") -> None:
     ax.tick_params(colors=TEXT_SECONDARY, labelsize=8)
 
 
-def _plot_algo_lines(ax, frame, x_col, y_col, algo, window):
+def _plot_algo_lines(ax, frame, x_col, y_col, algo, window, x_div=1e6, marker=None):
     import pandas as pd
 
     color = ALGO_COLORS[algo]
@@ -604,15 +715,17 @@ def _plot_algo_lines(ax, frame, x_col, y_col, algo, window):
         grp = grp.set_index(x_col).reindex(xs)
         y = smooth(grp[y_col].to_numpy(dtype=np.float64), window)
         per_seed.append(y)
-        ax.plot(xs / 1e6, y, color=color, linewidth=0.9, alpha=0.35)
+        ax.plot(xs / x_div, y, color=color, linewidth=0.9, alpha=0.35)
     stack = np.vstack(per_seed)
     with np.errstate(all="ignore"):
         mean = pd.DataFrame(stack).mean(axis=0, skipna=False).to_numpy()
     ax.plot(
-        xs / 1e6,
+        xs / x_div,
         mean,
         color=color,
         linewidth=2.0,
+        marker=marker,
+        markersize=8,
         label=f"{ALGO_LABELS[algo]}: średnia z {len(per_seed)} seedów",
     )
 
@@ -665,8 +778,50 @@ def plot_eval_curves(evals, out: Path, *, level: float) -> None:
 
     if evals.empty:
         return
-    sub = evals[np.isclose(evals["command_vx"], level)].copy()
+    balance = is_balance_profile(evals)
+    level_col = level_column(evals)
+    sub = evals[np.isclose(evals[level_col].astype(float), level)].copy()
     if sub.empty:
+        return
+    sub["survival_pct"] = sub["survival_rate"] * 100.0
+    if balance:
+        panels = (
+            ("survival_pct", "Próby bez upadku [%]"),
+            ("mean_power_w", "Średnia moc mechaniczna [W]"),
+        )
+        where = f"zaburzenie {level:g}×"
+    else:
+        panels = (
+            ("survival_pct", "Próby bez upadku [%]"),
+            ("vel_error_xy", "Błąd prędkości xy [m/s]"),
+        )
+        where = f"eval v_x = {level:+.1f} m/s"
+    fig, axes = plt.subplots(1, 2, figsize=(10, 3.4), squeeze=False)
+    for ax, (col, title) in zip(axes.flat, panels):
+        for algo in ALGO_ORDER:
+            _plot_algo_lines(ax, sub, "env_steps", col, algo, 1)
+        _style_axes(ax, f"{title}, {where}")
+        ax.set_xlabel("Kroki środowiska [mln]", fontsize=9, color=TEXT_SECONDARY)
+    handles, names = axes.flat[0].get_legend_handles_labels()
+    fig.legend(handles, names, loc="upper center", ncol=2, frameon=False, fontsize=9)
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    for ext in ("png", "pdf"):
+        fig.savefig(out.with_suffix(f".{ext}"), dpi=200)
+    plt.close(fig)
+
+
+def plot_robustness(eval_final, out: Path) -> None:
+    """Balance profile: final checkpoint vs reset-perturbation scale."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    if not is_balance_profile(eval_final):
+        return
+    sub = eval_final.copy()
+    sub["perturb_scale"] = sub["perturb_scale"].astype(float)
+    if sub["perturb_scale"].nunique() < 2:
         return
     sub["survival_pct"] = sub["survival_rate"] * 100.0
     fig, axes = plt.subplots(1, 2, figsize=(10, 3.4), squeeze=False)
@@ -674,16 +829,31 @@ def plot_eval_curves(evals, out: Path, *, level: float) -> None:
         axes.flat,
         (
             ("survival_pct", "Próby bez upadku [%]"),
-            ("vel_error_xy", "Błąd prędkości xy [m/s]"),
+            ("mean_power_w", "Średnia moc mechaniczna [W]"),
         ),
     ):
         for algo in ALGO_ORDER:
-            _plot_algo_lines(ax, sub, "env_steps", col, algo, 1)
-        _style_axes(ax, f"{title}, eval v_x = {level:+.1f} m/s")
-        ax.set_xlabel("Kroki środowiska [mln]", fontsize=9, color=TEXT_SECONDARY)
+            _plot_algo_lines(
+                ax, sub, "perturb_scale", col, algo, 1, x_div=1.0, marker="o"
+            )
+        _style_axes(ax, f"{title}, ostatni checkpoint")
+        ax.set_xlabel(
+            "Siła zaburzenia startowego [× treningowe]",
+            fontsize=9,
+            color=TEXT_SECONDARY,
+        )
+        ax.set_xticks(sorted(sub["perturb_scale"].unique()))
     handles, names = axes.flat[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="upper center", ncol=2, frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0, 1, 0.9))
+    fig.text(
+        0.01,
+        0.005,
+        "1× = zakres losowego przechyłu i pchnięcia z treningu; większe skale nie "
+        "występowały w treningu. Cienkie linie: pojedyncze seedy; grube: średnia.",
+        fontsize=7,
+        color=TEXT_SECONDARY,
+    )
+    fig.tight_layout(rect=(0, 0.03, 1, 0.9))
     for ext in ("png", "pdf"):
         fig.savefig(out.with_suffix(f".{ext}"), dpi=200)
     plt.close(fig)
@@ -723,8 +893,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--headline_level",
         type=float,
-        default=-1.0,
-        help="Eval command shown first in the table and in eval_curves",
+        default=None,
+        help=(
+            "Eval level shown first in the table and in eval_curves "
+            "(default: v_x = -1.0 m/s; balance tasks: perturbation scale 1)"
+        ),
     )
     parser.add_argument("--include_unfinished", action="store_true")
     args = parser.parse_args(argv)
@@ -750,19 +923,28 @@ def main(argv: list[str] | None = None) -> int:
     evals.to_csv(out_dir / "eval_curves.csv", index=False)
     eval_final.to_csv(out_dir / "eval_summary.csv", index=False)
 
-    levels = sorted(set(evals["command_vx"])) if not evals.empty else []
+    balance = is_balance_profile(evals)
+    levels = (
+        sorted(set(evals[level_column(evals)].astype(float)))
+        if not evals.empty
+        else []
+    )
+    headline = args.headline_level
+    if headline is None:
+        headline = 1.0 if balance else -1.0
     table = render_table(
         train,
         eval_final,
         evals,
         budget=budget,
         levels=levels,
-        headline=args.headline_level,
+        headline=headline,
         last_frac=args.last_frac,
     )
     (out_dir / "table.md").write_text(table)
     plot_learning_curves(curves, out_dir / "learning_curves", window=args.smooth)
-    plot_eval_curves(evals, out_dir / "eval_curves", level=args.headline_level)
+    plot_eval_curves(evals, out_dir / "eval_curves", level=headline)
+    plot_robustness(eval_final, out_dir / "robustness")
     print(table)
     print(f"[compare] {len(runs)} runs, outputs in {out_dir}")
     return 0

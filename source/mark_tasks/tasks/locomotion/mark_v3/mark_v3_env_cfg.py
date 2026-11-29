@@ -197,7 +197,13 @@ class ObservationsCfg:
 
 @configclass
 class EventCfg:
-    """Strong reset tilt/velocity so the policy must actively recover balance."""
+    """Initial fore-aft (wheel rolling direction) disturbance only, no lateral one.
+
+    The wheel rolls along the frame x axis (axle along y), so the disturbance is
+    pitch (rotation about y), linear velocity x and pitch rate.  Yaw stays 0:
+    reset velocities are applied in the world frame, so a random yaw would turn
+    the "x" shove into a partly lateral one.
+    """
 
     reset_base = EventTerm(
         func=base_mdp.reset_root_state_uniform,
@@ -207,17 +213,17 @@ class EventCfg:
                 "x": (0.0, 0.0),
                 "y": (0.0, 0.0),
                 "yaw": (0.0, 0.0),
-                # ~±23° roll / ±17° pitch (fall limit is 50°)
-                "roll": (-0.40, 0.40),
-                "pitch": (-0.30, 0.30),
+                "roll": (0.0, 0.0),
+                # ~±8.6° forward/backward lean (fall limit is 50°)
+                "pitch": (-0.15, 0.15),
             },
             "velocity_range": {
                 "x": (-0.30, 0.30),
-                "y": (-0.50, 0.50),  # lateral shove matters most on a unicycle
+                "y": (0.0, 0.0),
                 "z": (0.0, 0.0),
-                "roll": (-0.80, 0.80),
-                "pitch": (-0.50, 0.50),
-                "yaw": (-0.20, 0.20),
+                "roll": (0.0, 0.0),
+                "pitch": (-0.40, 0.40),
+                "yaw": (0.0, 0.0),
             },
         },
     )

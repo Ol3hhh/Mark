@@ -12,7 +12,7 @@ from isaaclab_rl.rsl_rl import (
 class MarkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
     max_iterations = 2000
-    save_interval = 50
+    save_interval = 100  # 100 it x 24 x 2048 envs = 4.9M env steps (thesis protocol)
     experiment_name = "mark_v3_balance"
 
     actor = RslRlMLPModelCfg(

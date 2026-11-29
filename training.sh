@@ -5,14 +5,21 @@
 #   ./training.sh                 # full batch for mark_v1 -> logs_thesis/v1
 #   ./training.sh --smoke         # ~10-15 min end-to-end test of the whole pipeline
 #   ./training.sh --robot v2      # mark_v2 (same as ./training_v2.sh)
+#   ./training.sh --robot v3      # mark_v3 balance (same as ./training_v3.sh)
 #   ./training.sh --out DIR       # custom output root
 #   ./training.sh --allow-dirty   # full batch despite uncommitted tracked changes
 #   ./training.sh --algos sac --seeds 42 --out logs_thesis/_pilot/v2_sac
 #                                 # subset (pilot); comma-separated lists
+#   ./training.sh --robot v3 --reeval logs_thesis/v3
+#                                 # no training: re-run eval + video of every finished
+#                                 # run below DIR (old eval moved to eval/prev_<time>/),
+#                                 # then compare_runs.py on DIR
 #
 # Protocol (equal env-step budget = 98.3M, checkpoints every 4.9M env steps):
 #   PPO rsl_rl: 2048 envs x 24 steps x 2000 iterations (rsl_rl_ppo_cfg.py)
 #   SAC skrl  : 1024 envs x 96000 timesteps          (skrl_sac_cfg.yaml)
+# Eval: v1/v2 forward commands 0/-0.3/-0.6/-1.0 m/s (128 robots); v3 (balance, no
+# command) reset-disturbance scales 1x/2x/3x of the training range (256 robots).
 # Seeds alternate PPO/SAC so a late crash still leaves complete seed pairs.
 # A failed run is recorded in manifest.tsv and the batch continues.
 #
@@ -30,6 +37,7 @@ SMOKE=0
 ALLOW_DIRTY=0
 SEEDS_ARG=""
 ALGOS_ARG=""
+REEVAL=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --smoke) SMOKE=1 ;;
@@ -38,7 +46,8 @@ while [[ $# -gt 0 ]]; do
         --allow-dirty) ALLOW_DIRTY=1 ;;
         --seeds) SEEDS_ARG="$2"; shift ;;
         --algos) ALGOS_ARG="$2"; shift ;;
-        -h|--help) sed -n 2,20p "$0"; exit 0 ;;
+        --reeval) REEVAL="$2"; shift ;;
+        -h|--help) sed -n 2,27p "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
     shift
@@ -70,6 +79,14 @@ if [[ $SMOKE -eq 1 ]]; then
 else
     OUT="${OUT:-logs_thesis/${ROBOT}}"
 fi
+if [[ "$ROBOT" == "v3" ]]; then
+    # Balance task: eval levels are reset-disturbance scales, not velocity commands.
+    if [[ $SMOKE -eq 1 ]]; then
+        EVAL_ARGS=(--num_envs 16 --eval_episode_s 2 --eval_perturb_scales 1,2)
+    else
+        EVAL_ARGS=(--num_envs 256 --eval_perturb_scales 1,2,3)
+    fi
+fi
 [[ -n "$SEEDS_ARG" ]] && IFS=, read -r -a SEEDS <<< "$SEEDS_ARG"
 [[ -n "$ALGOS_ARG" ]] && IFS=, read -r -a ALGOS <<< "$ALGOS_ARG"
 for algo in "${ALGOS[@]}"; do
@@ -82,6 +99,61 @@ fail() { echo "[training.sh] ERROR: $*" >&2; exit 1; }
 [[ -x "$PYTHON_BIN" ]] || fail "python not found: $PYTHON_BIN"
 if pgrep -f "scripts/cli.py" >/dev/null; then
     fail "another scripts/cli.py process is running (pgrep -af scripts/cli.py)"
+fi
+
+run_cli() {  # run_cli <console_log> <args...>; returns python's exit code
+    local log="$1"; shift
+    "$PYTHON_BIN" scripts/cli.py "$@" 2>&1 | tee -a "$log"
+    return "${PIPESTATUS[0]}"
+}
+
+# ---------------------------------------------------------------- re-evaluation only
+if [[ -n "$REEVAL" ]]; then
+    [[ -d "$REEVAL" ]] || fail "--reeval: no such directory: $REEVAL"
+    REEVAL="$(cd "$REEVAL" && pwd)"
+    stamp="$(date +%Y-%m-%d_%H-%M-%S)"
+    mkdir -p "$REEVAL/console"
+    log="$REEVAL/console/reeval_${stamp}.log"
+    status="$REEVAL/reeval_${stamp}.tsv"
+    printf "algo\tseed\teval\tvideo\trun_dir\n" > "$status"
+    echo "[training.sh] re-evaluating finished runs below $REEVAL (task $TASK)" | tee -a "$log"
+    echo "[training.sh] eval args: ${EVAL_ARGS[*]}; commit $(git rev-parse --short HEAD)$([[ -n "$(git status --porcelain --untracked-files=no)" ]] && echo ' (dirty)')" | tee -a "$log"
+    mapfile -t infos < <(find "$REEVAL" -name run_info.json -not -path '*/summary/*' | sort)
+    (( ${#infos[@]} )) || fail "--reeval: no run_info.json below $REEVAL"
+    for info in "${infos[@]}"; do
+        run_dir="$(dirname "$info")"
+        if ! grep -q '"finished": true' "$info"; then
+            echo "[training.sh] skipping unfinished run $run_dir" | tee -a "$log"
+            continue
+        fi
+        algo="$(grep -oP '"algo":\s*"\K[a-z]+' "$info" | head -1)"
+        seed="$(grep -oP '"seed":\s*\K[0-9]+' "$info" | head -1)"
+        agent="${AGENT[$algo]:-}"
+        [[ -n "$agent" ]] || { echo "[training.sh] unknown algo in $info" | tee -a "$log"; continue; }
+        echo "================ reeval ${algo} seed ${seed}: ${run_dir} ================" | tee -a "$log"
+        if [[ -d "$run_dir/eval" ]]; then
+            prev="$run_dir/eval/prev_${stamp}"
+            mkdir -p "$prev"
+            find "$run_dir/eval" -maxdepth 1 -type f -exec mv -t "$prev" {} +
+        fi
+        run_cli "$log" --task "$TASK" --agent "$agent" --headless \
+            --eval_run_dir "$run_dir" "${EVAL_ARGS[@]}"
+        [[ -s "$run_dir/eval/eval.json" ]] && ev="OK" || ev="FAIL"
+        run_cli "$log" --task "$TASK" --agent "$agent" --headless \
+            --eval_run_dir "$run_dir" --video "${VIDEO_ARGS[@]}"
+        [[ -s "$run_dir/eval/video.mp4" ]] && vid="OK" || vid="FAIL"
+        printf "%s\t%s\t%s\t%s\t%s\n" "$algo" "$seed" "$ev" "$vid" "$run_dir" >> "$status"
+    done
+    echo "================ compare_runs ================"
+    "$PYTHON_BIN" scripts/compare_runs.py --root "$REEVAL" 2>&1 | tee "$REEVAL/console/compare_runs_${stamp}.log"
+    echo
+    column -t -s $'\t' "$status"
+    if grep -qP '\tFAIL' "$status"; then
+        echo "[training.sh] some re-evaluations FAILED - see $log"
+        exit 1
+    fi
+    echo "[training.sh] re-evaluation OK -> $REEVAL/summary"
+    exit 0
 fi
 
 dirty="$(git status --porcelain --untracked-files=no)"
@@ -128,12 +200,6 @@ printf "algo\tseed\ttrain\teval\tvideo\ttrain_min\trun_dir\n" > "$MANIFEST"
 cat "$OUT/batch_info.txt"
 
 # ---------------------------------------------------------------- one run
-run_cli() {  # run_cli <console_log> <args...>; returns python's exit code
-    local log="$1"; shift
-    "$PYTHON_BIN" scripts/cli.py "$@" 2>&1 | tee -a "$log"
-    return "${PIPESTATUS[0]}"
-}
-
 run_one() {
     local algo="$1" seed="$2"
     local agent="${AGENT[$algo]}" log="$OUT/console/${algo}_seed${seed}.log"
