@@ -1,13 +1,4 @@
-"""Custom MDP reward terms specific to the mark_v1 USD hierarchy.
-
-The Mark asset groups leg links under separate ``Left_leg`` / ``Right_leg`` Xforms
-(unlike the flat, sibling-body hierarchy used by Isaac Lab's reference robots, e.g. H1).
-Isaac Lab's ``ContactSensorCfg`` only resolves one literal parent prim plus a single
-wildcard leaf level, so a single sensor cannot see both feet at once here. We instead
-use one sensor per foot and recombine them below to reproduce the standard biped
-"single stance" air-time reward from
-``isaaclab_tasks.manager_based.locomotion.velocity.mdp.feet_air_time_positive_biped``.
-"""
+"""Custom MDP reward terms specific to the mark_v1 USD hierarchy."""
 
 from __future__ import annotations
 
@@ -27,12 +18,7 @@ def command_progress_ratio(
     root_lin_vel_w: torch.Tensor,
     eps: float = 1e-6,
 ) -> torch.Tensor:
-    """Fraction of the commanded speed achieved *along* the command direction, in [0, 1].
-
-    The command is expressed in the yaw-aligned base frame, so the world-frame root
-    velocity is rotated by ``-yaw`` first (same frame as ``track_lin_vel_xy_yaw_frame_exp``).
-    Moving against the command or standing still gives 0; matching it (or faster) gives 1.
-    """
+    """Fraction of the commanded speed achieved *along* the command direction, in [0, 1]."""
     w, x, y, z = (root_quat_w[:, i] for i in range(4))
     yaw = torch.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
     cos_y, sin_y = torch.cos(yaw), torch.sin(yaw)
@@ -53,12 +39,7 @@ def feet_air_time_positive_biped_split(
     asset_cfg: SceneEntityCfg | None = None,
     speed_gate: bool = False,
 ) -> torch.Tensor:
-    """Same reward as ``feet_air_time_positive_biped``, reading each foot from its own sensor.
-
-    With ``speed_gate=True`` (requires ``asset_cfg``) the reward is scaled by
-    :func:`command_progress_ratio`, so balancing on one leg without moving along the
-    command earns ~0 (the original term pays for single stance regardless of motion).
-    """
+    """Same reward as ``feet_air_time_positive_biped``, reading each foot from its own sensor."""
     left: ContactSensor = env.scene.sensors[left_sensor_cfg.name]
     right: ContactSensor = env.scene.sensors[right_sensor_cfg.name]
 

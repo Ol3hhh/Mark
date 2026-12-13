@@ -148,8 +148,7 @@ def test_gym_task_ids_registered_in_init():
 
 
 def test_check_motion_task_registered_in_init():
-    """The walk-eval gate task must reuse the PLAY env cfg (fixed velocity,
-    num_envs=1) so check_motion.py evaluates the same conditions as -Play."""
+    """The walk-eval gate task must reuse the PLAY env cfg."""
     text = MARK_INIT.read_text(encoding="utf-8")
     assert 'id="Mark-Flat-v1-Check"' in text
     check_block = text.split('id="Mark-Flat-v1-Check"')[1]

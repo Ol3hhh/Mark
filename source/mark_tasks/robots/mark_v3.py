@@ -1,9 +1,4 @@
-"""Articulation configuration for the passively driven mark_v3 unicycle.
-
-Only the humanoid joints are exposed to the policy.  The wheel, pedals, and
-seat joint are configured as passive impedance elements: none of them can
-produce a propulsive position target.
-"""
+"""Articulation configuration for the passively driven mark_v3 unicycle."""
 
 from math import radians
 from pathlib import Path
@@ -140,8 +135,7 @@ MARK_V3_CFG = ArticulationCfg(
             stiffness=80.0,
             damping=5.0,
         ),
-        # Passive mechanics.  Zero stiffness on the wheel and pedals guarantees
-        # that the unicycle cannot drive itself; motion must come from foot contact.
+        # Passive wheel and pedals: motion comes only from foot contact.
         "wheel": ImplicitActuatorCfg(
             joint_names_expr=["wheel_axle"],
             effort_limit_sim=200.0,

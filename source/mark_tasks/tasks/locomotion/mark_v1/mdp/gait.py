@@ -1,14 +1,4 @@
-"""Periodic gait clock for mark_v1: phase observation and phase-based rewards.
-
-Without a reference rhythm PPO converged to a fast shuffle (220 steps/min, 0.1 s swing,
-61% double support, knees bent 37-73 deg). The clock gives the policy a cycle of
-``period`` seconds in which the left foot is expected on the ground for the first
-``stance_ratio`` of the cycle and the right foot half a cycle later, so with
-``stance_ratio > 0.5`` both feet overlap in two short double-support phases.
-
-The phase only runs while a walking command is active; for standing commands the
-observation is zero and both feet are expected on the ground.
-"""
+"""Periodic gait clock for mark_v1: phase observation and phase-based rewards."""
 
 from __future__ import annotations
 
@@ -37,10 +27,7 @@ def gait_phase(steps: torch.Tensor, step_dt: float, period: float) -> torch.Tens
 
 
 def expected_stance(phase: torch.Tensor, stance_ratio: float) -> torch.Tensor:
-    """(num_envs, 2) bool: whether the (left, right) foot should be on the ground.
-
-    The right foot runs half a cycle behind the left one.
-    """
+    """(num_envs, 2) bool: whether the (left, right) foot should be on the ground."""
     return foot_phases(phase) < stance_ratio
 
 
@@ -55,8 +42,7 @@ def swing_height_target(
     swing_height: float,
     stance_z: float = FOOT_STANCE_Z_M,
 ) -> torch.Tensor:
-    """Foot height reference: ``stance_z`` in stance, a half-sine arc of
-    ``swing_height`` over the swing window, back on the ground when it ends."""
+    """Foot height reference: ``stance_z`` in stance, a half-sine arc during swing."""
     progress = torch.clamp((foot_phase - stance_ratio) / (1.0 - stance_ratio), 0.0, 1.0)
     return stance_z + swing_height * torch.sin(math.pi * progress)
 
@@ -130,14 +116,7 @@ def swing_foot_height(
     swing_height: float = SWING_HEIGHT_M,
     std: float = 0.05,
 ) -> torch.Tensor:
-    """Tracking of :func:`swing_height_target` by the foot in its swing window.
-
-    Only pays while the foot is actually airborne. Without the contact gate, PPO
-    raised the heel (foot body origin ~18 cm) while toes stayed planted (~400-500 N)
-    until phase ~0.76 instead of lifting off at ``stance_ratio``. ``asset_cfg.body_names``
-    must be the (left, right) foot with ``preserve_order=True``. Returns 0..1 (one foot
-    swings at a time); 0 for standing commands.
-    """
+    """Tracking of :func:`swing_height_target` by the foot in its swing window."""
     robot = env.scene[asset_cfg.name]
     phases = foot_phases(_env_phase(env, period))
     contact = feet_contact(
@@ -161,11 +140,7 @@ def stance_knee_flexion(
     right_sensor_cfg: SceneEntityCfg,
     asset_cfg: SceneEntityCfg,
 ) -> torch.Tensor:
-    """Sum of |knee - default| over feet in contact (penalizes walking crouched).
-
-    ``asset_cfg.joint_names`` must list the (left, right) knee in that order with
-    ``preserve_order=True``. Swing-leg knee flexion is not penalized.
-    """
+    """Sum of |knee - default| over feet in contact (penalizes walking crouched)."""
     robot = env.scene[asset_cfg.name]
     ids = asset_cfg.joint_ids
     deviation = torch.abs(

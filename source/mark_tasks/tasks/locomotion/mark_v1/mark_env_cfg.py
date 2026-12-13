@@ -1,14 +1,4 @@
-"""Flat velocity-tracking env for mark_v1
-
-Robot/Humanoid/Body/Body_upper       (rigid body)
-Robot/Humanoid/Body/Body_lower       (rigid body; joined to Body_upper via Spine)
-Robot/Humanoid/Left_leg/Left_hip     (rigid body)
-Robot/Humanoid/Left_leg/Left_shin    (rigid body)
-Robot/Humanoid/Left_leg/Left_foot    (rigid body)
-Robot/Humanoid/Right_leg/Right_hip   (rigid body)
-Robot/Humanoid/Right_leg/Right_shin  (rigid body)
-Robot/Humanoid/Right_leg/Right_foot  (rigid body)
-"""
+"""Flat velocity-tracking env for mark_v1"""
 
 import isaaclab_tasks.manager_based.locomotion.velocity.mdp as base_mdp
 from isaaclab.managers import CurriculumTermCfg as CurrTerm
@@ -29,22 +19,15 @@ from mark_tasks.robots.mark_v1 import MARK_V1_CFG
 
 from . import mdp as mark_mdp
 
-# Root link is Body_lower (hip height); standing height is ~1.28 m with the default
-# pose. A crouched walking gait stays above ~1.1 m; below MIN_BASE_HEIGHT_M the
-# robot is falling/lying and the episode is cut.
 TARGET_BASE_HEIGHT_M = 1.25
 MIN_BASE_HEIGHT_M = 0.85
-MAX_BASE_TILT_RAD = 0.8  # same limit as mark_v2
+MAX_BASE_TILT_RAD = 0.8
 TORSO_BODIES = "Body_.*"  # Body_lower + Body_upper (contact ends the episode)
 
 
 @configclass
 class MarkCurriculumCfg:
-    """Flat-ground curricula (no terrain levels).
-
-    ``lin_vel_x`` widens the command range only after the policy *survives* enough
-    episodes *with* a minimum gait metric at the current range (see ``mdp/curriculums.py``).
-    """
+    """Flat-ground curricula (no terrain levels)."""
 
     terrain_levels = None
     lin_vel_x = CurrTerm(
@@ -90,9 +73,6 @@ class MarkRewardsCfg(RewardsCfg):
         weight=2.0,
         params={"command_name": "base_velocity", "std": 0.2},
     )
-    # Linear tracking is in the yaw frame, so without this term turning is free: PPO
-    # 2026-11-20_11-28-29 zig-zagged +-10 deg per step and drifted -35 deg in 20 s.
-    # Weight 1.0 still left ~1.8 m lateral drift over 19 m; match lin-vel weight.
     track_ang_vel_z_exp = RewTerm(
         func=base_mdp.track_ang_vel_z_world_exp,
         weight=2.0,
@@ -151,7 +131,6 @@ class MarkRewardsCfg(RewardsCfg):
             "sensor_cfg": SceneEntityCfg("right_foot_contact"),
         },
     )
-    # PPO 2026-11-20_12-02-19 walked with the knees bent 37-73 deg in stance.
     stance_knee = RewTerm(
         func=mark_mdp.stance_knee_flexion,
         weight=-0.3,
@@ -180,8 +159,6 @@ class MarkRewardsCfg(RewardsCfg):
         },
     )
     feet_slide = None
-    # All leg joints: SAC runs parked the ankles (and earlier the hips) on their limits
-    # to hold a static lean instead of balancing.
     dof_pos_limits = RewTerm(
         func=base_mdp.joint_pos_limits,
         weight=-5.0,
@@ -191,7 +168,6 @@ class MarkRewardsCfg(RewardsCfg):
             )
         },
     )
-    # The spine sat on its -5 deg limit for the whole gait at -0.1.
     joint_deviation_torso = RewTerm(
         func=base_mdp.joint_deviation_l1,
         weight=-1.0,
@@ -202,12 +178,7 @@ class MarkRewardsCfg(RewardsCfg):
 
 @configclass
 class MarkTerminationsCfg(TerminationsCfg):
-    """Episode ends when the torso touches anything, the base is low or tilted.
-
-    Runs before 2026-11-19 only terminated on ``Body_lower`` contact, so the robot
-    could lie on its side (``Body_upper`` / legs on the floor) and still collect
-    time-out episodes of ~900 steps.
-    """
+    """Episode ends when the torso touches anything, the base is low or tilted."""
 
     base_height = DoneTerm(
         func=base_mdp.root_height_below_minimum,
@@ -280,15 +251,13 @@ class MarkEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.rewards.action_rate_l2.weight = -0.02
         self.rewards.dof_acc_l2.weight = -1.25e-7
 
-        # MarkCurriculumCfg.lin_vel_x expands this to (-1.0, 0.0); balance at zero
-        # command is trained through the standing envs.
+        # Widened by the curriculum.
         self.commands.base_velocity.ranges.lin_vel_x = (
             mark_mdp.DEFAULT_LIN_VEL_X_LEVELS[0]
         )
         self.commands.base_velocity.rel_standing_envs = 0.1
         self.commands.base_velocity.ranges.lin_vel_y = (0.0, 0.0)
-        # Hold the spawn heading: the yaw-rate command is the heading controller's
-        # output, clipped to ang_vel_z (a (0, 0) range disabled the correction).
+        # Hold the spawn heading.
         self.commands.base_velocity.heading_command = True
         self.commands.base_velocity.rel_heading_envs = 1.0
         self.commands.base_velocity.ranges.heading = (0.0, 0.0)

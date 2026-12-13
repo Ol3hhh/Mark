@@ -1,27 +1,4 @@
-"""Deterministic, fixed-condition evaluation of trained Mark checkpoints (PPO and SAC).
-
-Training-time TensorBoard metrics are not a fair PPO-vs-SAC comparison: both use a
-stochastic policy, SAC additionally injects explorer noise into 30% of the envs, and
-the velocity curriculum level differs between runs. This module re-runs every saved
-checkpoint of one training run under identical conditions:
-
-* the training MDP (same rewards, terminations, observation noise, episode length),
-  but **curriculum disabled** and a **fixed forward-velocity command** per level;
-* command-free balance tasks (mark_v3) instead get one level per **reset-perturbation
-  scale**: the ``reset_base`` event ranges of the training cfg multiplied by the
-  scale (1 = training disturbance, 2 / 3 = robustness beyond it, never trained on),
-  with the same seeded start states for every checkpoint and run;
-* **deterministic actions** (PPO: Gaussian mean; SAC: ``limit * tanh(mean)``);
-* ``num_envs`` parallel robots = one episode each, started together from reset;
-* the same eval seed for every run.
-
-Results go to ``<run_dir>/eval/eval.json`` and ``eval.csv`` (one row per
-checkpoint x level), written after every checkpoint so partial results
-survive a crash. :func:`record_video` writes ``<run_dir>/eval/video.mp4``.
-
-Mode-module pattern: plain functions taking an already-created ``env``; the Isaac Sim
-app is owned by ``scripts/cli.py`` and the dispatch by ``scripts/agent.py``.
-"""
+"""Deterministic, fixed-condition evaluation of trained Mark checkpoints (PPO and SAC)."""
 
 from __future__ import annotations
 
@@ -40,13 +17,12 @@ from run_info import git_state, log_step_to_env_steps, read_run_info
 COMMAND_NAME = "base_velocity"
 DEFAULT_EVAL_LEVELS: tuple[float, ...] = (0.0, -0.3, -0.6, -1.0)
 DEFAULT_EVAL_NUM_ENVS = 128
-# One robot only: neighbouring envs would walk through the side-view frame.
 DEFAULT_VIDEO_NUM_ENVS = 1
 DEFAULT_VIDEO_LEVEL = -1.0
 DEFAULT_VIDEO_LENGTH_S = 10.0
 EVAL_SEED = 2026
 EVAL_DIR = "eval"
-# Same gait score the curriculum gate uses (mdp/curriculums.py, Episode_Reward scale).
+# Same gait score as the curriculum gate.
 GAIT_SWING_TERM = "swing_foot_height"
 GAIT_AIR_TERM = "feet_air_time"
 GAIT_AIR_WEIGHT = 5.0
@@ -54,15 +30,11 @@ GAIT_AIR_WEIGHT = 5.0
 MIN_COT_DISTANCE_M = 0.5
 GRAVITY = 9.81
 FOOT_SENSORS = ("left_foot_contact", "right_foot_contact")
-# Side view following env 0's robot base (Mark v1 base ~1.3 m above ground); ~7 m away
-# so the whole robot (feet to head) and a few steps of travel fit the 16:9 frame.
 VIDEO_EYE = (2.0, 6.5, 0.3)
 VIDEO_LOOKAT = (0.0, 0.0, -0.4)
 VIDEO_RESOLUTION = (1280, 720)
-# Balance tasks (mark_v3): the root is the wheel axle (~0.37 m), the head ~2 m higher.
 BALANCE_VIDEO_EYE = (2.0, 6.5, 1.0)
 BALANCE_VIDEO_LOOKAT = (0.0, 0.0, 0.7)
-# Reset-perturbation levels of command-free balance tasks (see module docstring).
 PERTURB_EVENT = "reset_base"
 PERTURB_RANGE_KEYS = ("pose_range", "velocity_range")
 DEFAULT_PERTURB_SCALES: tuple[float, ...] = (1.0, 2.0, 3.0)
@@ -142,8 +114,7 @@ def select_checkpoints(
 
 
 def flatten_record(record: dict) -> dict:
-    """Nested ``episode_reward`` / ``terminations`` dicts -> ``rew/<term>`` /
-    ``term/<term>`` columns for CSV."""
+    """Flatten ``episode_reward`` / ``terminations`` into ``rew/*`` / ``term/*`` columns."""
     flat = {
         k: v for k, v in record.items() if k not in ("episode_reward", "terminations")
     }
@@ -337,11 +308,7 @@ def _set_forward_command(base_env, vx: float) -> None:
 
 @torch.inference_mode()
 def rollout_level(policy, vx: float, perturb_scale: float | None = None) -> dict:
-    """Run one episode per env at forward command ``vx`` and aggregate metrics.
-
-    With ``perturb_scale`` the reset disturbance is scaled and the torch RNG is
-    re-seeded first, so every checkpoint / run starts from the same states.
-    """
+    """Run one episode per env at forward command ``vx`` and aggregate metrics."""
     from isaaclab.utils.math import quat_apply_inverse, yaw_quat
 
     base_env = policy.env.unwrapped
@@ -553,12 +520,7 @@ def eval_agent(
     levels: tuple[float, ...] = DEFAULT_EVAL_LEVELS,
     perturb_scales: tuple[float, ...] | None = None,
 ) -> list[dict]:
-    """Evaluate the selected checkpoints of ``run_dir`` at every level.
-
-    Velocity tasks: one level per forward command in ``levels``. Command-free balance
-    tasks: one level per reset-perturbation scale (``perturb_scales``, default
-    :data:`DEFAULT_PERTURB_SCALES`).
-    """
+    """Evaluate the selected checkpoints of ``run_dir`` at every level."""
     run_dir, algo, info = _run_context(run_dir, agent_entry_point)
     ckpts = select_checkpoints(list_checkpoints(run_dir, algo), checkpoints)
     if not ckpts:

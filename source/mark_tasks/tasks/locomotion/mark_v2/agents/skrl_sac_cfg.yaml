@@ -1,29 +1,4 @@
-# Soft Actor-Critic (SAC) for mark_v2 full-humanoid flat velocity-tracking (skrl >= 2.0).
-# FROM-SCRATCH config used by the thesis batch (training.sh). The L2 fine-tuning config
-# for resumed runs lives in skrl_sac_refine_cfg.yaml (skrl_sac_cfg_refine_entry_point).
-#
-# Ports the working mark_v1 MarkRunner extras stack onto the 15-DoF humanoid while
-# sharing the same ManagerBasedRLEnv as RSL-RL PPO for fair comparison:
-#   - Dimensions: 59-D policy observation, 15-D joint position action
-#     (legs, spine, neck/head, arms; wrists fixed).
-#   - Policy MLP [512, 256, 128] + ELU matches MarkPPORunnerCfg.actor.
-#   - Tanh-squashed Gaussian +-2.5 (+-1.25 rad at scale=0.5) — same bound as v1.
-#   - Entropy target: the squashed log-prob includes -log(2.5) per action dim, so the
-#     per-dim entropy is ~1.419 + ln(sigma) + 0.916 - sigma^2 (+13.7 nats over 15 dims
-#     vs an unscaled tanh). The old Haarnoja -0.5*15 = -7.5 needs sigma~0.06, which SAC
-#     never reached: alpha sat on min_alpha from ~8M env steps and auto-tuning was dead
-#     (thesis batch 2026-11-28: L0 plateau ~50M steps, seed 3 never left L0).
-#     Now: target anneals +10 (sigma~0.2) -> -1.0 (sigma~0.09, as v1) over 60k
-#     timesteps, min_alpha 1e-4 is only a safety net.
-#   - v1 from-scratch exploration/learning settings (te75 run reached L2 with them):
-#     explorer 0.3 x 1.8, n_step 5, LR [2e-4, 3e-4, 3e-4], max_log_std -0.5.
-#   - gait_replay off: per-step gait scores are ~0-0.3, so the softmax prioritisation
-#     was effectively uniform sampling at extra cost.
-#   - memory_size 4000 * 1024 envs = 4.1M transitions (VRAM-safe with twin Q +
-#     17-body self-collision on RTX 5070 12 GB).
-#   - observation_preprocessor null: LayerNorm + O(1) Isaac Lab channels; avoids
-#     RunningStandardScaler drift across replay, curriculum, and L/R mirroring.
-#   - symmetry_func points at mark_v2 mdp (arm pairs + abduction/neck sign-flips).
+# SAC for mark_v2 flat velocity tracking, from scratch (skrl >= 2.0).
 
 seed: 42
 
@@ -100,8 +75,7 @@ models:
 
 memory:
   class: RandomMemory
-  # 4000 * 1024 envs = 4.1M transitions — half of v1's 8000 to leave VRAM for
-  # the larger action/obs tensors and self-colliding arms.
+  # 4000 * 1024 envs = 4.1M transitions.
   memory_size: 4000
   replacement: true
 
@@ -123,7 +97,6 @@ agent:
   grad_norm_clip: 1.0
   learn_entropy: true
   initial_entropy_value: 0.005
-  # Final value of the +10 -> -1.0 anneal (extras); see header.
   target_entropy: -1.0
   rewards_shaper_scale: 2.5
   mixed_precision: false
@@ -135,6 +108,6 @@ agent:
 
 trainer:
   class: SequentialTrainer
-  # Thesis budget: 96000 * 1024 envs = 98.3M env steps = PPO 2000 it * 24 * 2048 envs.
+  # 96000 * 1024 envs = 98.3M env steps, same as PPO.
   timesteps: 96000
   environment_info: log

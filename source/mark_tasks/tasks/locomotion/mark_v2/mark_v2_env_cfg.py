@@ -30,11 +30,7 @@ TORSO_BODIES = "Body_.*"  # Body_lower + Body_upper (contact ends the episode)
 
 @configclass
 class MarkCurriculumCfg:
-    """Flat-ground curricula (no terrain levels).
-
-    Same gait-gated ``lin_vel_x`` promotion as mark_v1 so SAC/PPO cannot skip to
-    -1 m/s on skating timeouts.
-    """
+    """Flat-ground curricula (no terrain levels)."""
 
     terrain_levels = None
     lin_vel_x = CurrTerm(
@@ -42,9 +38,6 @@ class MarkCurriculumCfg:
         params={
             "command_name": "base_velocity",
             "levels": list(v1_curriculums.DEFAULT_LIN_VEL_X_LEVELS),
-            # Wider / stricter than v1 defaults: SAC te75/refine slammed L0→L2 in
-            # ~2–15k steps once gait_metric cleared the gate, leaving a fragile -1 m/s
-            # policy (falls in play). Same change applies to PPO for fairness.
             "window_episodes": 4096,
             "promote_success_rate": 0.7,
             "max_steps_per_level": v1_curriculums.DEFAULT_MAX_STEPS_PER_LEVEL,
@@ -131,8 +124,7 @@ class MarkRewardsCfg(RewardsCfg):
         },
     )
 
-    # Abduction / elbow only — do not pin *shoulder_upperarm (pitch swing DOF).
-    # Weight -0.5 (was -0.1): SAC refined policies still flailed (~-0.11 Episode_Reward).
+    # Abduction / elbow only; shoulder pitch stays free to swing.
     joint_deviation_arms = RewTerm(
         func=base_mdp.joint_deviation_l1,
         weight=-0.5,
@@ -250,8 +242,6 @@ class MarkRewardsCfg(RewardsCfg):
             ),
         },
     )
-    # Pitch arms: symmetry swap-only does not break same-phase swing; reward opposition
-    # and explicitly penalise both arms flying the same way (play observation).
     arm_antiphase = RewTerm(
         func=mark_v2_mdp.arm_antiphase_impl,
         weight=1.0,
@@ -281,8 +271,6 @@ class MarkRewardsCfg(RewardsCfg):
 
 @configclass
 class MarkTerminationsCfg(TerminationsCfg):
-    # Without this the torso could lean arbitrarily far; Body_.* contact also cuts
-    # episodes where Body_upper / the side lies on the floor while Body_lower is clear.
     base_height = DoneTerm(
         func=base_mdp.root_height_below_minimum,
         params={"minimum_height": MIN_BASE_HEIGHT_M},
@@ -349,41 +337,26 @@ class MarkEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         self.terminations.base_contact.params["sensor_cfg"].body_names = TORSO_BODIES
 
-        # Match mark_v1 orientation weight; -5 over-penalized with strong gait rewards.
         self.rewards.flat_orientation_l2.weight = -3.0
         self.rewards.dof_torques_l2.weight = 0.0
-        # 15 DoF L2 sum: slightly softer than v1's -0.02, harder than the old -0.005.
         self.rewards.action_rate_l2.weight = -0.01
         self.rewards.dof_acc_l2.weight = -1.25e-7
 
-        # Curriculum expands this to (-1.0, 0.0); standing via rel_standing_envs.
+        # Widened by the curriculum.
         self.commands.base_velocity.ranges.lin_vel_x = (
             v1_curriculums.DEFAULT_LIN_VEL_X_LEVELS[0]
         )
         self.commands.base_velocity.rel_standing_envs = 0.1
         self.commands.base_velocity.ranges.lin_vel_y = (0.0, 0.0)
-        # Hold spawn heading: yaw-rate command is the heading controller output.
+        # Hold the spawn heading.
         self.commands.base_velocity.heading_command = True
         self.commands.base_velocity.rel_heading_envs = 1.0
         self.commands.base_velocity.ranges.heading = (0.0, 0.0)
         self.commands.base_velocity.ranges.ang_vel_z = (-0.5, 0.5)
 
 
-# SAC-only training MDP (task Mark-Flat-v2-SAC-Train). PPO keeps MarkEnvCfg; both are
-# evaluated on MarkEnvCfg (Mark-Flat-v2-Train) with the curriculum off and fixed
-# commands, so eval metrics stay comparable — only the training shaping differs.
-#
-# Why (thesis batch 2026-11-28 + from-scratch pilot 2026-11-29, seed 3): SAC sits
-# ~50M+ env steps in a "stand / shuffle" basin at L0. At L0 (-0.3, 0) a command
-# segment is near-zero (|cmd| < 0.1, where feet_air_time / swing_foot_height /
-# the gait clock pay nothing and gait_contact pays 1.0 for both feet down) with
-# p = 0.1 + 0.9/3 = 0.4, and standing still already earns ~60% of track_lin_vel at
-# |cmd| <= 0.3 (std 0.2). Per-second sums at 42M: tracking + gait_contact + alive
-# ~5.0, swing + air ~0.014. PPO's much larger action noise (std 1.0-1.5) gets it out;
-# SAC (std ~0.3) does not.
+# SAC training levels; evaluation uses MarkEnvCfg for both algorithms.
 SAC_LIN_VEL_X_LEVELS: tuple[tuple[float, float], ...] = (
-    # L0 has no near-zero walking commands: standing earns ~20% of track_lin_vel here,
-    # so stepping pays. Standing is still trained via rel_standing_envs (10%).
     (-0.4, -0.15),
     (-0.6, 0.0),
     (-1.0, 0.0),
@@ -398,10 +371,7 @@ class MarkEnvCfg_SAC(MarkEnvCfg):
         super().__post_init__()
         self.curriculum.lin_vel_x.params["levels"] = list(SAC_LIN_VEL_X_LEVELS)
         self.commands.base_velocity.ranges.lin_vel_x = SAC_LIN_VEL_X_LEVELS[0]
-        # -0.5 is a near-constant offset (~-0.65/s for random, PPO and SAC policies
-        # alike: resting arm sag) with no learning signal; back to the te75 value.
         self.rewards.joint_deviation_arms.weight = -0.1
-        # 1.5 can be farmed with a static scissor + opposite-arm pose; back to 1.0.
         self.rewards.motion_synchronisation.weight = 1.0
 
 

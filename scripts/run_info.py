@@ -1,21 +1,4 @@
-"""Run bookkeeping shared by PPO (rsl_rl) and SAC (skrl) training.
-
-Pure Python (no Isaac Sim imports) so it is unit-testable on CPU.
-
-Every training run writes ``run_info.json`` into its log directory with everything
-needed to reproduce it and to put PPO and SAC on a common x-axis:
-
-* algorithm, seed, task, ``num_envs`` and ``env_steps_per_log_step``
-  (PPO: ``num_steps_per_env * num_envs`` per iteration, SAC: ``num_envs`` per timestep);
-* git commit, dirty flag, untracked files under ``scripts/`` and ``source/``,
-  plus ``git.diff`` next to it when the tree is dirty;
-* library versions, GPU name and driver;
-* start / end time and wall-clock duration (``finished: true`` only after training
-  returned normally — ``training.sh`` uses it as the success flag).
-
-``MARK_RUN_DIR_FILE`` (optional env var): path of a file into which the run directory
-is written, so batch scripts know exactly where each run landed.
-"""
+"""Run bookkeeping shared by PPO (rsl_rl) and SAC (skrl) training."""
 
 from __future__ import annotations
 
@@ -61,11 +44,7 @@ def make_run_name(algo: str, seed: int | None, timestamp: str | None = None) -> 
 def env_steps_per_log_step(
     algo: str, num_envs: int, num_steps_per_env: int | None = None
 ) -> int:
-    """Environment transitions represented by one TensorBoard x-step / checkpoint index unit.
-
-    rsl_rl PPO logs once per iteration (``num_steps_per_env`` vectorized steps);
-    skrl SAC logs against the vectorized timestep (one transition per env).
-    """
+    """Environment transitions represented by one TensorBoard x-step / checkpoint index unit."""
     algo = algo.lower()
     if algo == "ppo":
         if not num_steps_per_env:
@@ -77,12 +56,7 @@ def env_steps_per_log_step(
 
 
 def log_step_to_env_steps(algo: str, step: int, env_steps_per_step: int) -> int:
-    """Map a TensorBoard step / checkpoint index to cumulative environment steps.
-
-    rsl_rl writes iteration ``it`` (0-based) *after* that iteration's rollout and
-    saves ``model_{it}.pt`` after ``it + 1`` rollouts. skrl writes / saves at the
-    1-based ``timestep`` after that many vectorized steps.
-    """
+    """Map a TensorBoard step / checkpoint index to cumulative environment steps."""
     if algo.lower() == "ppo":
         return (int(step) + 1) * int(env_steps_per_step)
     return int(step) * int(env_steps_per_step)

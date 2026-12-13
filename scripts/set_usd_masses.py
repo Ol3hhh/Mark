@@ -1,17 +1,4 @@
-"""Author UsdPhysics.MassAPI masses on a Mark humanoid USD (shared skeleton bodies).
-
-Why: ``mark_v1.usd`` has no authored masses, so PhysX derives them from collider
-volume * default density -> 301.8 kg for a ~1.9 m robot (torso capsule alone is
-194.6 kg). Authoring ``mass`` per body gives a human-scale robot while PhysX keeps
-the collider-derived inertia shape (scaled to the authored mass).
-
-Bootstraps Kit through ``scripts/cli.py`` (the only pattern that reliably keeps
-``pxr`` usable here), so options are passed via environment variables:
-
-    fish: env USD=assets/mark_v1.usd DRY_RUN=1 PYTHONPATH=scripts \\
-          python scripts/set_usd_masses.py --headless
-    (drop DRY_RUN to write in place; a ``.bak-pre-mass`` copy is made first)
-"""
+"""Author UsdPhysics.MassAPI masses on a Mark humanoid USD (shared skeleton bodies)."""
 
 # ruff: noqa: I001
 import os

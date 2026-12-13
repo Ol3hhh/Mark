@@ -1,8 +1,4 @@
-"""CPU tests for the thesis PPO-vs-SAC pipeline (run_info, eval helpers, compare_runs).
-
-No Isaac Sim: only the pure helpers are exercised, plus an end-to-end run of
-``compare_runs.main`` on synthetic TensorBoard logs.
-"""
+"""CPU tests for the thesis PPO-vs-SAC pipeline (run_info, eval helpers, compare_runs)."""
 
 from __future__ import annotations
 

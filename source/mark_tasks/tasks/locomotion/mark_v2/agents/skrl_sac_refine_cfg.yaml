@@ -1,29 +1,4 @@
-# Soft Actor-Critic (SAC) for mark_v2 full-humanoid flat velocity-tracking (skrl >= 2.0).
-# L2 REFINE config: only for runs resumed from a pretrained checkpoint
-# (--agent skrl_sac_cfg_refine_entry_point --checkpoint ...). Do NOT train from scratch
-# with it: target_entropy -7.5 is unreachable with the +-2.5 squash (alpha pins to
-# min_alpha) and the cut explorer/LR stall the L0 gait plateau. See skrl_sac_cfg.yaml.
-#
-# Ports the working mark_v1 MarkRunner extras stack onto the 15-DoF humanoid while
-# sharing the same ManagerBasedRLEnv as RSL-RL PPO for fair comparison:
-#   - Dimensions: 59-D policy observation, 15-D joint position action
-#     (legs, spine, neck/head, arms; wrists fixed).
-#   - Policy MLP [512, 256, 128] + ELU matches MarkPPORunnerCfg.actor.
-#   - Tanh-squashed Gaussian +-2.5 (+-1.25 rad at scale=0.5) — same bound as v1;
-#     natural arm swing for walking stays well inside this without saturating tanh.
-#   - target_entropy: -7.5 (= Haarnoja -0.5*15). Prior -4.0 + min_alpha 0.005
-#     glued alpha to the floor by ~3k and drove Policy Std ~0.40 (v1~0.13) while
-#     still L0 skate (gait_metric max~0.10). TE=-7.5 unlocked L2 walking
-#     (te75 run: gait~0.28, air~0.025) but L0→L2 in ~2k steps left a jerky,
-#     saturated (pre-tanh~4) gait that falls in play.
-#   - L2 refine: cut explorer (0.1/1.2), n_step 3, bound_loss 0.3, max_log_std -1.0.
-#     First refine farmed air (gait~0.95) but ep_len fell 993→841; follow-up cuts
-#     gait_replay and resumes te75 agent_96000 with arm MDP (antiphase / same-phase).
-#   - memory_size 4000 * 1024 envs = 4.1M transitions (VRAM-safe with twin Q +
-#     17-body self-collision on RTX 5070 12 GB).
-#   - observation_preprocessor null: LayerNorm + O(1) Isaac Lab channels; avoids
-#     RunningStandardScaler drift across replay, curriculum, and L/R mirroring.
-#   - symmetry_func points at mark_v2 mdp (arm pairs + abduction/neck sign-flips).
+# SAC for mark_v2: fine-tuning config for runs resumed from a checkpoint.
 
 seed: 42
 
@@ -37,7 +12,6 @@ extras:
   rollout_noise_corr: 0.7
   explorer_fraction: 0.1
   explorer_scale: 1.2
-  # Softer than v1's 0.3/5.0: refine oversampled hoppy air and hurt survival.
   gait_replay_fraction: 0.15
   gait_replay_temperature: 1.5
   gait_air_weight: 2.0
@@ -102,8 +76,7 @@ models:
 
 memory:
   class: RandomMemory
-  # 4000 * 1024 envs = 4.1M transitions — half of v1's 8000 to leave VRAM for
-  # the larger action/obs tensors and self-colliding arms.
+  # 4000 * 1024 envs = 4.1M transitions.
   memory_size: 4000
   replacement: true
 
@@ -136,6 +109,6 @@ agent:
 
 trainer:
   class: SequentialTrainer
-  # Thesis budget: 96000 * 1024 envs = 98.3M env steps = PPO 2000 it * 24 * 2048 envs.
+  # 96000 * 1024 envs = 98.3M env steps, same as PPO.
   timesteps: 96000
   environment_info: log

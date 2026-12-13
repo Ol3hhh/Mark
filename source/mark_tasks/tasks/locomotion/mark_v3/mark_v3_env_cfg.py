@@ -197,13 +197,7 @@ class ObservationsCfg:
 
 @configclass
 class EventCfg:
-    """Initial fore-aft (wheel rolling direction) disturbance only, no lateral one.
-
-    The wheel rolls along the frame x axis (axle along y), so the disturbance is
-    pitch (rotation about y), linear velocity x and pitch rate.  Yaw stays 0:
-    reset velocities are applied in the world frame, so a random yaw would turn
-    the "x" shove into a partly lateral one.
-    """
+    """Initial fore-aft (wheel rolling direction) disturbance only, no lateral one."""
 
     reset_base = EventTerm(
         func=base_mdp.reset_root_state_uniform,

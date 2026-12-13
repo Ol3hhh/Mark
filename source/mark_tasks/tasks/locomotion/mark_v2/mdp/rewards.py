@@ -39,12 +39,7 @@ def feet_air_time_positive_biped_split(
     asset_cfg: SceneEntityCfg | None = None,
     speed_gate: bool = False,
 ) -> torch.Tensor:
-    """Same reward as ``feet_air_time_positive_biped``, reading each foot from its own sensor.
-
-    With ``speed_gate=True`` (requires ``asset_cfg``) the reward is scaled by
-    :func:`command_progress_ratio`, so balancing on one leg without moving along the
-    command earns ~0.
-    """
+    """Same reward as ``feet_air_time_positive_biped``, reading each foot from its own sensor."""
     left: ContactSensor = env.scene.sensors[left_sensor_cfg.name]
     right: ContactSensor = env.scene.sensors[right_sensor_cfg.name]
 
@@ -88,13 +83,7 @@ def feet_air_time_asymmetry(
     right_sensor_cfg: SceneEntityCfg,
     max_air_time: float = 1.0,
 ) -> torch.Tensor:
-    """Squared difference between the last swing durations of the left and right foot.
-
-    Meant to be used with a negative weight: it penalises a dominant-leg gait (one foot
-    always swinging / hopping, the other dragged) that the single-stance air-time reward
-    alone does not rule out. ``last_air_time`` is updated at touchdown, so both feet have
-    to actually land to stop being penalised. Gated off for ~zero commands.
-    """
+    """Squared difference between the last swing durations of the left and right foot."""
     left: ContactSensor = env.scene.sensors[left_sensor_cfg.name]
     right: ContactSensor = env.scene.sensors[right_sensor_cfg.name]
 
@@ -131,11 +120,7 @@ def motion_synchronisation_impl(
     asset_cfg: SceneEntityCfg | None = None,
     max_value: float | None = None,
 ) -> torch.Tensor:
-    """Contralateral hip–arm swing: L_hip with R_arm, R_hip with L_arm.
-
-    ``max_value`` caps the (otherwise unbounded, amplitude-growing) product so the
-    term cannot dominate the return or be farmed with a static extreme pose.
-    """
+    """Contralateral hip–arm swing: L_hip with R_arm, R_hip with L_arm."""
     if asset_cfg is None:
         asset_cfg = SceneEntityCfg("robot")
     asset = env.scene[asset_cfg.name]
@@ -156,11 +141,7 @@ def hip_antiphase_impl(
     asset_cfg: SceneEntityCfg | None = None,
     max_value: float | None = None,
 ) -> torch.Tensor:
-    """Reward opposite hip deviations from default (left/right antiphase gait).
-
-    ``max_value`` caps the (otherwise unbounded, amplitude-growing) product so a static
-    scissor stance with the same leg always in front cannot be farmed for reward.
-    """
+    """Reward opposite hip deviations from default (left/right antiphase gait)."""
     if asset_cfg is None:
         asset_cfg = SceneEntityCfg("robot")
     asset = env.scene[asset_cfg.name]
@@ -180,12 +161,7 @@ def arm_antiphase_impl(
     asset_cfg: SceneEntityCfg | None = None,
     max_value: float | None = None,
 ) -> torch.Tensor:
-    """Reward opposite shoulder-pitch deviations (natural contralateral arm swing).
-
-    Left/right pitch swap under mirror without a sign flip, so symmetry augmentation
-    alone does not discourage same-phase arms; this term does. ``asset_cfg.joint_names``
-    must be ``(Lshoulder_upperarm, Rshoulder_upperarm)`` with ``preserve_order=True``.
-    """
+    """Reward opposite shoulder-pitch deviations (natural contralateral arm swing)."""
     if asset_cfg is None:
         asset_cfg = SceneEntityCfg("robot")
     asset = env.scene[asset_cfg.name]
@@ -204,11 +180,7 @@ def arm_same_phase_l2(
     command_name: str,
     asset_cfg: SceneEntityCfg | None = None,
 ) -> torch.Tensor:
-    """Penalise both arms swinging the same way (sum of pitch deviations from default).
-
-    Use with a negative weight. Complements :func:`arm_antiphase_impl`, which only
-    rewards opposition and is zero for same-phase motion.
-    """
+    """Penalise both arms swinging the same way (sum of pitch deviations from default)."""
     if asset_cfg is None:
         asset_cfg = SceneEntityCfg("robot")
     asset = env.scene[asset_cfg.name]

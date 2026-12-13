@@ -1,8 +1,4 @@
-"""Command-range curriculum for mark_v1 velocity tracking.
-
-Expands ``base_velocity.ranges.lin_vel_x`` from a narrow band toward the full
-backward-walking range so off-policy SAC can discover a gait before facing −1 m/s.
-"""
+"""Command-range curriculum for mark_v1 velocity tracking."""
 
 from __future__ import annotations
 
@@ -12,8 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
-# (common_step_counter threshold, lin_vel_x range). Thresholds are vectorized
-# env.step counts (skrl SequentialTrainer timesteps), not per-env transitions.
+# (common_step_counter threshold, lin_vel_x range).
 DEFAULT_LIN_VEL_X_STAGES: tuple[tuple[int, tuple[float, float]], ...] = (
     (0, (-0.3, 0.0)),
     (12000, (-0.6, 0.0)),
@@ -41,10 +36,7 @@ def lin_vel_x_command_levels(
     command_name: str = "base_velocity",
     stages: Sequence[tuple[int, tuple[float, float]]] = DEFAULT_LIN_VEL_X_STAGES,
 ) -> dict[str, float]:
-    """Curriculum term: widen ``commands.<name>.ranges.lin_vel_x`` by step count.
-
-    Mutates the live command-term cfg so the next resample draws from the new range.
-    """
+    """Curriculum term: widen ``commands.<name>.ranges.lin_vel_x`` by step count."""
     del env_ids  # unused; curriculum applies globally
     new_range = resolve_lin_vel_x_range(int(env.common_step_counter), stages)
     term = env.command_manager.get_term(command_name)
@@ -55,16 +47,7 @@ def lin_vel_x_command_levels(
 # ---------------------------------------------------------------------------
 # Performance-based curriculum
 # ---------------------------------------------------------------------------
-# The step-based schedule above widened the command range at a fixed time even when
-# the policy was at its best (run 2026-11-19: ep length 840 -> 580 right after the
-# 12000-step switch). This variant promotes to the next range only when enough
-# recent episodes *timed out* (= survived the whole episode) instead of terminating.
-#
-# Run 2026-11-20_08-38-54 started with a pure standing level (0, 0) and an 80% timeout
-# threshold: the SAC policy never exceeded ~65% timeouts, so the command stayed at 0
-# for all 48k steps (feet_air_time == 0 throughout) and walking was never trained.
-# Hence: no standing level (rel_standing_envs still gives zero-command episodes) and
-# a 50% threshold.
+# Promote when enough recent episodes time out and pass the gait gate.
 
 DEFAULT_LIN_VEL_X_LEVELS: tuple[tuple[float, float], ...] = (
     (-0.3, 0.0),
@@ -73,16 +56,9 @@ DEFAULT_LIN_VEL_X_LEVELS: tuple[tuple[float, float], ...] = (
 )
 DEFAULT_PROMOTE_WINDOW_EPISODES = 2048
 DEFAULT_PROMOTE_SUCCESS_RATE = 0.5
-# Step-based fallback promotion (vectorized env steps), disabled. At 8000 it pushed SAC
-# (run 2026-11-20_22-14-49_v1_squash) from -0.3 to -0.6 m/s at its peak (ep 300 -> 140,
-# ~5% timeouts) and to -1.0 at 16k, where it never recovered. PPO promotes on success
-# by ~2.4k/4.8k steps and never reached the fallback, so disabling it changes nothing
-# for PPO.
+# Step-based fallback promotion, disabled.
 DEFAULT_MAX_STEPS_PER_LEVEL: int | None = None
-# Survival alone promotes skating (SAC nstep5: timeout ~99% with swing_foot_height ~0.06).
-# Require Episode_Reward-scale gait metric
-# ``swing_foot_height + GAIT_AIR_WEIGHT * feet_air_time`` above this gate.
-# PPO walk ~0.35 + 5*0.068 ≈ 0.69; SAC skate ~0.064 + 5*0.002 ≈ 0.074.
+# Gait gate: swing_foot_height + GAIT_AIR_WEIGHT * feet_air_time.
 DEFAULT_PROMOTE_GAIT_METRIC_MIN = 0.20
 DEFAULT_GAIT_AIR_WEIGHT = 5.0
 DEFAULT_GAIT_REWARD_TERMS: tuple[str, ...] = ("swing_foot_height", "feet_air_time")
@@ -99,14 +75,7 @@ def next_lin_vel_x_level(
     steps_at_level: int = 0,
     max_steps_per_level: int | None = None,
 ) -> tuple[int, bool]:
-    """Pure promotion rule. Returns ``(new_level, window_closed)``.
-
-    The window closes once ``window_episodes`` episodes were collected at the current
-    level; the level goes up by one if ``successes / episodes >= promote_success_rate``
-    (and a higher level exists). Independently, the level goes up once
-    ``steps_at_level >= max_steps_per_level``. Counters must be reset by the caller
-    when closed.
-    """
+    """Pure promotion rule."""
     has_next = level + 1 < num_levels
     if (
         max_steps_per_level is not None
@@ -130,11 +99,7 @@ def episode_gait_metric(
     air_term: str = "feet_air_time",
     air_weight: float = DEFAULT_GAIT_AIR_WEIGHT,
 ):
-    """Per-env Episode_Reward-scale gait score from reward ``_episode_sums``.
-
-    Called from curriculum *before* ``reward_manager.reset``, so sums still hold the
-    finished episode. Missing terms or reward manager yield zeros (fail the gait gate).
-    """
+    """Per-env Episode_Reward-scale gait score from reward ``_episode_sums``."""
     import torch
 
     n = len(env_ids) if not isinstance(env_ids, slice) else 0
@@ -170,16 +135,7 @@ def lin_vel_x_performance_levels(
     promote_gait_metric_min: float = DEFAULT_PROMOTE_GAIT_METRIC_MIN,
     gait_air_weight: float = DEFAULT_GAIT_AIR_WEIGHT,
 ) -> dict[str, float]:
-    """Curriculum term: promote ``lin_vel_x`` when episodes survive *and* walk.
-
-    State lives on ``env._mark_lin_vel_curriculum`` (level, window counters, last rate,
-    step at which the current level started). ``env_ids`` are the envs being reset
-    *now*: a timeout counts as a success only if the Episode_Reward-scale gait metric
-    ``swing_foot_height + gait_air_weight * feet_air_time`` is at least
-    ``promote_gait_metric_min``. Falls and skating timeouts count as failures.
-    ``max_steps_per_level`` (vectorized env steps) promotes regardless of success rate;
-    ``None`` disables it.
-    """
+    """Curriculum term: promote ``lin_vel_x`` when episodes survive *and* walk."""
     if not levels:
         raise ValueError("levels must be non-empty")
     step = int(getattr(env, "common_step_counter", 0))

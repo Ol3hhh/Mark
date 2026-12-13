@@ -21,16 +21,7 @@ CRITIC_ROLES = ("critic_1", "critic_2", "target_critic_1", "target_critic_2")
 
 
 def add_layer_norm(model: torch.nn.Module) -> None:
-    """Insert ``LayerNorm`` after every *hidden* ``Linear`` of ``Sequential`` containers.
-
-    In skrl >= 2.0, ``deterministic_model(..., embed_output=True)`` places the terminal
-    ``Linear(..., 1)`` output head as the last element of ``net_container`` (with no
-    trailing activation and no separate ``output_layer``). Normalizing a 1-D scalar
-    output collapses ``Q(s, a)`` to a constant bias (the root cause of ``expA_ln`` /
-    ``expD_squash_ln`` collapse). Only ``Linear`` layers followed by another module in
-    the container (i.e. hidden layers before activations) receive ``LayerNorm``.
-    Lazy modules must already be initialized (``Model.init_state_dict``).
-    """
+    """Insert ``LayerNorm`` after every *hidden* ``Linear`` of ``Sequential`` containers."""
     for name, child in list(model.named_children()):
         if not isinstance(child, torch.nn.Sequential):
             continue
@@ -58,14 +49,7 @@ def squashed_gaussian_log_prob(
 
 
 def make_state_dependent_policy(policy: torch.nn.Module) -> None:
-    """Upgrade a skrl ``GaussianModel`` from global ``log_std_parameter`` to state-dependent ``log_std(s)``.
-
-    Splits the terminal ``nn.Linear(hidden, act_dim)`` off ``policy.net_container`` into
-    ``policy.mean_layer`` and adds a parallel ``policy.log_std_layer`` mapped smoothly
-    into ``[min_log_std, max_log_std]`` via ``tanh`` (CleanRL / Dreamer / SpinUp style).
-    Small orthogonal output initialization keeps initial ``mean(s) ~ 0`` around the
-    robot's standing pose instead of saturating ``tanh`` at step 0.
-    """
+    """Make a skrl ``GaussianModel`` use a state-dependent ``log_std(s)``."""
     container = getattr(policy, "net_container", None)
     if not isinstance(container, torch.nn.Sequential) or len(container) < 2:
         return
@@ -118,13 +102,7 @@ def make_state_dependent_policy(policy: torch.nn.Module) -> None:
 
 
 def make_squashed_act(policy, limit: float):
-    """Replace a skrl ``GaussianMixin.act`` by a tanh-squashed Gaussian bounded to ``±limit``.
-
-    skrl's Gaussian samples ``mean + std * eps`` without squashing, so the sampled actions
-    are unbounded and ``log_prob`` ignores the bound; SAC's critic then gets queried (and
-    exploited) outside the action range. ``taken_actions`` is not supported (SAC never
-    passes it).
-    """
+    """Replace a skrl ``GaussianMixin.act`` by a tanh-squashed Gaussian bounded to ``±limit``."""
 
     def act(inputs, *, role: str = ""):
         mean, outputs = policy.compute(inputs, role)
@@ -144,16 +122,7 @@ def make_squashed_act(policy, limit: float):
 
 
 def apply_adamw_weight_decay(agent, weight_decay: float) -> None:
-    """Replace SAC's ``Adam`` optimizers with decoupled ``AdamW`` on hidden trunk weights.
-
-    With ``LayerNorm`` after hidden ``Linear`` layers, gradients are orthogonal to the
-    weight rows so ``||W||`` grows monotonically across hundreds of thousands of updates,
-    shrinking effective step size ``lr / ||W||`` (plasticity loss across curriculum
-    levels). Applying decoupled weight decay only to 2D hidden ``Linear`` weights keeps
-    ``||W||`` bounded while leaving biases, ``LayerNorm`` affine params, and output
-    heads unpenalized. Run inside :class:`MarkRunner` so train/play/check share
-    identical optimizer param-group layouts for ``Agent.load``.
-    """
+    """Replace SAC's ``Adam`` optimizers with decoupled ``AdamW`` on hidden trunk weights."""
     wd = float(weight_decay)
     if wd <= 0.0:
         return
@@ -214,35 +183,7 @@ def apply_adamw_weight_decay(agent, weight_decay: float) -> None:
 
 
 class MarkRunner(Runner):
-    """skrl ``Runner`` with Mark-specific model options from the cfg's ``extras`` block.
-
-    ``extras.critic_layer_norm: true`` adds ``LayerNorm`` to the hidden layers of the
-    twin Q critics and their targets (not the scalar Q output).
-    ``extras.actor_layer_norm: true`` adds ``LayerNorm`` to the hidden layers of the
-    policy trunk (not the output heads).
-    ``extras.state_dependent_std: true`` gives the SAC policy a state-dependent
-    ``log_std(s)`` head alongside ``mean(s)``.
-    ``extras.squash_action_limit: L`` makes the policy a tanh-squashed Gaussian with
-    actions in ``[-L, L]`` (the policy's ``output`` must then be the raw ``ACTIONS``).
-    ``extras.weight_decay: wd`` uses ``AdamW`` on hidden pre-LayerNorm trunk weights
-    to preserve plasticity across multi-stage curriculum promotions.
-    ``extras.init_at_random_ep_len: true`` randomizes initial ``episode_length_buf`` on
-    training startup (applied in :func:`train_agent_skrl`; ignored in play/check).
-    ``extras.on_policy_obs_norm: true`` updates ``RunningStandardScaler`` once per env
-    step on live rollout observations rather than inside the replay gradient loop.
-    ``extras.obs_norm_max_count: N`` caps Welford's ``current_count`` so normalizer
-    statistics adapt smoothly as an EMA when curriculum speed ranges expand.
-    ``extras.symmetry_func: "pkg.mod:fn"`` mirrors 50% of sampled replay transitions on
-    the fly using the stage's ``compute_symmetric_states`` function (zero extra VRAM).
-    ``extras.actor_update_interval: k`` updates the SAC actor + entropy every ``k``
-    critic steps (REDQ / TD3 delayed policy updates).
-    ``extras.bound_loss_coef: c`` regularizes pre-tanh policy means past ``±1.5`` so
-    ``tanh`` gradients never vanish in saturation.
-    ``extras.min_alpha: a`` sets a floor on SAC's entropy temperature ``alpha`` so
-    swing-foot exploration does not collapse prematurely.
-    Train, play and check must all build models through this class so checkpoints
-    load with matching structures and identical action mapping.
-    """
+    """skrl ``Runner`` with Mark-specific model options from the cfg's ``extras`` block."""
 
     def __init__(self, env, cfg: dict, **kwargs) -> None:
         cfg = copy.deepcopy(cfg)
@@ -321,12 +262,7 @@ def attach_sac_entropy_checkpoint_hook(agent) -> None:
 
 
 def tensorize_log_info(info: dict) -> dict:
-    """Convert scalar ``info["log"]`` entries to tensors in place.
-
-    skrl only tracks ``torch.Tensor`` values with one element, while Isaac Lab's
-    curriculum/termination managers log ``Curriculum/*`` and ``Episode_Termination/*``
-    as Python floats, which would otherwise never reach TensorBoard.
-    """
+    """Convert scalar ``info["log"]`` entries to tensors in place."""
     log = info.get("log") if isinstance(info, dict) else None
     if isinstance(log, dict):
         for key, value in log.items():
@@ -347,12 +283,7 @@ def log_scalar_env_info(wrapped_env) -> None:
 
 
 def randomize_initial_episode_length(wrapped_env) -> None:
-    """Randomize ``episode_length_buf`` on the first ``reset()`` (matches RSL-RL ``init_at_random_ep_len``).
-
-    Spreads parallel environments uniformly across ``[0, max_episode_length)`` and
-    recomputes observations so periodic signals (e.g. ``gait_phase``) and early
-    truncations are desynchronized from step 0 instead of phase-locking resets.
-    """
+    """Randomize ``episode_length_buf`` on the first ``reset()``."""
     orig_reset = wrapped_env.reset
     randomized = False
 
@@ -387,16 +318,7 @@ def randomize_initial_episode_length(wrapped_env) -> None:
 
 
 def make_on_policy_obs_preprocessor(agent, *, max_count: float | None = None) -> None:
-    """Update ``agent._observation_preprocessor`` once per env step on live rollouts, not replay batches.
-
-    skrl's SAC calls ``_observation_preprocessor(..., train=True)`` twice per gradient
-    step on sampled replay batches (inflating Welford's ``current_count`` into the
-    hundreds of millions on early falls) while ``act()`` calls ``train=False``.
-    Moving ``train=True`` to ``record_transition`` keeps observation statistics aligned
-    with the live rollout distribution while preserving checkpoint compatibility.
-    When ``max_count`` is set, ``current_count`` is capped so Welford's update acts as
-    an EMA after warmup and tracks curriculum velocity-range promotions smoothly.
-    """
+    """Update the observation preprocessor on live rollouts, not replay batches."""
     preproc = getattr(agent, "_observation_preprocessor", None)
     if preproc is None or preproc == getattr(agent, "_empty_preprocessor", None):
         return
@@ -471,19 +393,7 @@ def attach_n_step_replay_sampling(
     gait_replay_temperature: float = 2.0,
     gait_air_weight: float = 5.0,
 ) -> None:
-    """Sample exact ``n_step`` discounted returns directly on GPU from ``RandomMemory``'s ring.
-
-    skrl's ``RandomMemory`` stores transitions in time-ordered ``(memory_size, num_envs, dim)``
-    tensors. Computing ``n_step`` returns on the fly during GPU sampling propagates multi-step
-    gait rewards (``feet_air_time``, ``swing_foot_height``, ``track_lin_vel_xy_exp``) across the
-    swing phase with contraction ``gamma**n_step`` while keeping ``discount_factor`` unchanged,
-    and avoids bootstrapping across Isaac Lab's in-place auto-reset on episode ``truncated``
-    timeouts. Stores per-sample bootstrap discount on ``memory._last_boot_discount``.
-
-    When ``gait_replay_fraction > 0`` and ``wrapped_env`` is set, a fraction of each batch
-    is sampled proportional to ``exp(temperature * gait_score)`` so rare swing transitions
-    are not drowned by skating timeouts in the off-policy buffer.
-    """
+    """Sample exact ``n_step`` discounted returns directly on GPU from ``RandomMemory``'s ring."""
     n = max(1, int(n_step))
     gamma = float(discount_factor)
     gait_frac = float(gait_replay_fraction)
@@ -608,8 +518,6 @@ def attach_n_step_replay_sampling(
             avail = mem_size if filled else max(head, 1)
             min_off = 0
             t0, env_ids = _sample_time_env_ids(batch_size, avail, min_off, head, filled)
-            # Convert (t0, env) to flat skrl index: skrl stores env-major in sample_by_index
-            # via RandomMemory layout (memory_size, num_envs, dim); use direct gather.
             expected = (
                 "observations",
                 "states",
@@ -730,12 +638,7 @@ def attach_n_step_replay_sampling(
 
 
 def enable_fast_gpu_replay_sampling(memory) -> None:
-    """Sample replay indices directly on ``memory.device`` with ``torch.randint``.
-
-    skrl's ``RandomMemory.sample`` defaults to CPU ``torch.randperm(len(memory))`` (or CPU
-    ``torch.randint`` when ``replacement=True``), which takes 250-500 ms per step once the
-    buffer holds millions of transitions and triggers host-to-device copies on every slice.
-    """
+    """Sample replay indices directly on ``memory.device`` with ``torch.randint``."""
     orig_sample = memory.sample
 
     def fast_sample(
@@ -763,12 +666,7 @@ def enable_fast_gpu_replay_sampling(memory) -> None:
 
 
 def attach_symmetry_replay_augmentation(memory, wrapped_env, symmetry_fn) -> None:
-    """Mirror a random 50% subset of each sampled SAC replay batch on the fly (0 extra VRAM).
-
-    Expects ``memory.sample`` for SAC's 7-tuple
-    ``(observations, states, actions, rewards, next_observations, next_states, terminated)``
-    with symmetric rewards/terminations and ``states is None``.
-    """
+    """Mirror a random 50% subset of each sampled SAC replay batch on the fly (0 extra VRAM)."""
     from tensordict import TensorDict
 
     orig_sample = memory.sample
@@ -814,19 +712,7 @@ def attach_correlated_rollout_exploration(
     explorer_fraction: float = 1.0,
     explorer_scale: float = 1.0,
 ) -> None:
-    """Use stationary AR(1) rollout exploration on an ``explorer_fraction`` subset of envs.
-
-    At 50 Hz (``dt = 0.02 s``), i.i.d. white Gaussian noise changes sign every 20 ms and
-    is low-pass filtered out by leg inertia before breaking foot contact, whereas applying
-    high sustained noise to 100% of environments knocks rollouts over before 1000 steps
-    and blocks survival-gated curriculum promotion (``window_success_rate >= 0.50``).
-    Applying correlated ``eps_t = rho * eps_{t-1} + sqrt(1 - rho^2) * xi_t`` (scaled by
-    ``explorer_scale``) only to the trailing ``explorer_fraction`` subset of parallel envs
-    lets the main ``1 - explorer_fraction`` fleet execute clean SAC rollouts (reaching
-    timeout and promoting the curriculum) while the explorer fleet continuously injects
-    high-clearance swing trajectories and boundary-recovery transitions into the shared
-    off-policy replay buffer.
-    """
+    """Use stationary AR(1) rollout exploration on an ``explorer_fraction`` subset of envs."""
     corr = float(rho)
     frac = float(explorer_fraction)
     scale = float(explorer_scale)
@@ -930,18 +816,7 @@ def configure_sac_update(
     squash_limit: float | None = None,
     n_step: int = 1,
 ) -> None:
-    """Install REDQ/TD3 delayed policy updates, bound/symmetry losses, and entropy schedule.
-
-    Critic + Polyak target updates run on every ``gradient_step`` so ``(Q1, Q2)`` stay
-    fitted to the replay distribution, while the actor and entropy coefficient update
-    every ``actor_update_interval`` critic steps. ``bound_loss_coef > 0`` adds a soft
-    hinge penalty outside ``|pre_tanh_mean| > bound_threshold`` (plus mild ``1e-3`` L2)
-    directly on pre-tanh means so ``tanh`` gradients never vanish in saturation.
-    ``initial_target_entropy`` linearly anneals to ``agent._target_entropy`` over
-    ``target_entropy_anneal_steps`` env steps so early rollouts explore both ``-X`` and
-    ``+X`` velocity basins before tightening. ``symmetry_loss_coef > 0`` enforces
-    left/right half-cycle mirror consistency ``pi(M_s(s)) == M_a(pi(s))`` on the actor.
-    """
+    """Install REDQ/TD3 delayed policy updates, bound/symmetry losses, and entropy schedule."""
     import itertools
 
     import torch.nn.functional as F
@@ -1352,7 +1227,7 @@ def train_agent_skrl(
     if (cfg.get("extras") or {}).get("init_at_random_ep_len", False):
         randomize_initial_episode_length(wrapped_env)
 
-    # Guard batch_size for small smoke-test num_envs so replay sampling has enough transitions
+    # Keep batch_size valid for small num_envs.
     if "batch_size" in cfg["agent"]:
         warmup_steps = max(1, int(cfg["agent"].get("learning_starts", 0)) + 1)
         mem_cap = int(cfg.get("memory", {}).get("memory_size", warmup_steps))

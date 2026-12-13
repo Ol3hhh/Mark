@@ -1,7 +1,4 @@
-"""Unit and contract tests for Mark SAC (skrl) configurations and CLI wiring.
-
-Runs purely on CPU without Isaac Sim / Omniverse so GitHub Actions CI executes it.
-"""
+"""Unit and contract tests for Mark SAC (skrl) configurations and CLI wiring."""
 
 from __future__ import annotations
 
@@ -125,8 +122,7 @@ def test_sac_yaml_skrl2_schema_and_vram_budget(
     assert agent["experiment"]["directory"] == exp_dir
     assert agent["rewards_shaper_scale"] >= 1.0
 
-    # skrl RandomMemory allocates (memory_size, num_envs, dim):
-    # keep per-env memory_size VRAM-safe (< 2 GB at num_envs=2048) while >= 500k total transitions
+    # VRAM-safe per-env memory_size, >= 500k total transitions.
     mem = cfg["memory"]
     assert mem["class"] == "RandomMemory"
     assert 256 <= mem["memory_size"] <= (8192 if stage == "mark_v1" else 4096)
@@ -223,8 +219,7 @@ def test_mark_v2_sac_from_scratch_entropy_and_exploration():
     assert agent["target_entropy"] == pytest.approx(-1.0)
     assert agent["initial_entropy_value"] == pytest.approx(0.005)
     assert agent["learning_rate"] == pytest.approx([2.0e-4, 3.0e-4, 3.0e-4])
-    # Final target must be reachable at a walking-scale sigma (v1 converges to ~0.13);
-    # -7.5 (Haarnoja -0.5*15 without the log(2.5) squash term) needed sigma~0.06.
+    # Final target must be reachable at a walking-scale sigma.
     act_dim = 15
     assert agent["target_entropy"] < act_dim * _squashed_entropy_per_dim(0.13)
     assert agent["target_entropy"] > act_dim * _squashed_entropy_per_dim(0.06)
@@ -482,8 +477,7 @@ def test_add_layer_norm_after_hidden_linears_only():
     assert isinstance(critic.output_layer, torch.nn.Linear)
     assert critic.output_layer(critic.net_container(torch.zeros(2, 4))).shape == (2, 1)
 
-    # skrl >= 2.0 embeds the scalar output Linear(..., 1) at the end of net_container:
-    # must NOT normalize the final scalar output head (which would collapse Q(s,a) to a constant).
+    # The scalar output head must not be normalized.
     class EmbeddedOutputCritic(torch.nn.Module):
         def __init__(self):
             super().__init__()

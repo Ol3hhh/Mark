@@ -1,15 +1,4 @@
-# Soft Actor-Critic (SAC) for mark_v3 unicycle balance (skrl >= 2.0).
-#
-# Same ManagerBasedRLEnv MDP as RSL-RL PPO (Mark-Flat-v3-Train) for fair comparison:
-#   - Policy actions: 13 DoF MARK_V3_POLICY_JOINTS (legs + spine + arms).
-#     Unicycle joints (wheel_axle, pedals, seat_joint) stay passive / unactuated.
-#   - Goal: stationary upright balance (no biped gait curriculum / feet-air-time).
-#   - Policy MLP [256, 256, 128] + ELU matches MarkPPORunnerCfg.actor.
-#   - target_entropy: Haarnoja default -0.5 * 13 = -6.5.
-#   - memory_size 4000 * 1024 envs = 4.1M transitions (VRAM-safe twin Q on RTX 5070 12 GB).
-#   - No symmetry_func (mark_v3 has no mdp/symmetry.py) and no gait_replay_* extras
-#     (those are biped-walking specific). Keep algorithm/infra MarkRunner hooks only.
-#   - timesteps = 96000 x 1024 envs = 98.3M env steps = PPO 2048 envs x 24 x 2000 (thesis protocol).
+# SAC for mark_v3 unicycle balance (skrl >= 2.0).
 
 seed: 42
 
@@ -17,13 +6,9 @@ extras:
   critic_layer_norm: true
   actor_layer_norm: true
   state_dependent_std: true
-  # Same tanh squash bound as v1/v2 MarkRunner (+-2.5 pre-scale); balance actions
-  # stay well inside without saturating.
   squash_action_limit: 2.5
   weight_decay: 3.0e-03
   init_at_random_ep_len: true
-  # Mild correlated explorers (infra, not gait): help cover fall/recovery modes
-  # without drowning clean balance rollouts in the replay buffer.
   rollout_noise_corr: 0.7
   explorer_fraction: 0.1
   explorer_scale: 1.2
@@ -86,7 +71,7 @@ models:
 
 memory:
   class: RandomMemory
-  # 4000 * 1024 envs = 4.1M transitions — same order as mark_v2 VRAM budget.
+  # 4000 * 1024 envs = 4.1M transitions.
   memory_size: 4000
   replacement: true
 
@@ -101,8 +86,6 @@ agent:
   learning_rate_scheduler_kwargs: {}
   state_preprocessor: null
   state_preprocessor_kwargs: {}
-  # Match PPO (no obs_normalization): LayerNorm + O(1) Isaac Lab channels;
-  # avoid RunningStandardScaler drift across large off-policy replay.
   observation_preprocessor: null
   observation_preprocessor_kwargs: {}
   random_timesteps: 0
@@ -121,5 +104,5 @@ agent:
 
 trainer:
   class: SequentialTrainer
-  timesteps: 96000  # 1024 envs x 96000 = 98.3M env steps = PPO 2048 x 24 x 2000
+  timesteps: 96000
   environment_info: log

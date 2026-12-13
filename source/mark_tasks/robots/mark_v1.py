@@ -30,10 +30,7 @@ MARK_V1_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        # Body_lower is the PhysX root link. With this pose the feet are flat
-        # (hip + knee + ankle = 0 deg), the centre of mass is ~3 cm from the foot
-        # centre (was ~10 cm with hip=0/knee=-12/ankle=10) and the soles sit
-        # ~7 mm above the ground at z=1.285, so spawn 1.29 does not penetrate.
+        # Root link: Body_lower. Feet flat, soles just above the ground.
         pos=(0.0, 0.0, 1.29),
         joint_pos={
             "Spine": radians(0.0),
@@ -62,8 +59,6 @@ MARK_V1_CFG = ArticulationCfg(
         ),
         "feet": ImplicitActuatorCfg(
             joint_names_expr=[".*shin_foot"],
-            # Robot is ~72 kg: the old 40 Nm / kp=20 could shift the centre of
-            # pressure by only ~5 cm and needed saturated actions to hold the pose.
             effort_limit_sim=80.0,
             stiffness=100.0,
             damping=5.0,

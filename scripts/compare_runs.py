@@ -1,33 +1,4 @@
-"""Aggregate PPO-vs-SAC thesis runs into CSV files, a Markdown table and figures.
-
-No Isaac Sim needed; run with the Isaac Lab python (tensorboard, pandas, matplotlib)::
-
-    python scripts/compare_runs.py --root logs_thesis/v1
-
-Input: every run directory below ``--root`` that holds a ``run_info.json``
-(written by the training scripts) plus its TensorBoard events and, if present,
-``eval/eval.json`` (``scripts/eval_agent.py``).
-
-Common x-axis: cumulative **environment steps**
-(PPO: ``(iteration + 1) * num_steps_per_env * num_envs``; SAC: ``timestep * num_envs``).
-
-Output (``<root>/summary/``):
-
-* ``curves.csv``        training curves resampled on a common env-step grid (long format)
-* ``train_summary.csv`` per run: mean of the last ``--last_frac`` of the budget,
-  env steps to reach the top curriculum level, wall-clock
-* ``eval_curves.csv``   deterministic eval of every checkpoint (long format)
-* ``eval_summary.csv``  per run x level: final checkpoint within the budget
-* ``table.md``          mean ± std (min–max) over seeds, SAC−PPO difference and
-  whether the seed ranges are disjoint
-* ``learning_curves.{png,pdf}``, ``eval_curves.{png,pdf}``
-* balance tasks only (eval levels = reset-perturbation scales, mark_v3):
-  ``robustness.{png,pdf}`` (final checkpoint vs disturbance scale)
-
-Two eval profiles are detected from the records: **velocity** (levels = forward
-command ``command_vx``, criterion "walks the command") and **balance** (levels =
-``perturb_scale``, criterion "balances" = survival only).
-"""
+"""Aggregate PPO-vs-SAC thesis runs into CSV files, a Markdown table and figures."""
 
 from __future__ import annotations
 
@@ -308,11 +279,7 @@ def curriculum_target_level(run_dir: str, term: str = "lin_vel_x") -> int | None
 
 
 def _lenient_yaml_loader():
-    """SafeLoader that reads Isaac Lab's ``!!python/...`` tags as plain YAML nodes.
-
-    ``dump_yaml`` writes tuples, slices and other python objects; only the plain
-    structure (dicts / lists / scalars) is needed here, and nothing is executed.
-    """
+    """SafeLoader that reads Isaac Lab's ``!!python/...`` tags as plain YAML nodes."""
     import yaml
 
     class _Loader(yaml.SafeLoader):

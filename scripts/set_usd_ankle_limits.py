@@ -1,13 +1,4 @@
-"""Set shin_foot (ankle) joint limits on a Mark humanoid USD (shared across v1/v2/v3).
-
-mark_v1/v2 shipped with ankle limits 5..15 deg (+-5 deg of motion), which makes
-ankle-strategy balancing impossible; mark_v3's overlay uses -25..70 deg. This script
-brings v1/v2 to the same range so the humanoid skeleton is identical.
-
-    env USD=assets/mark_v1.usd LOWER=-25 UPPER=70 PYTHONPATH=scripts \\
-        python scripts/set_usd_ankle_limits.py --headless
-(DRY_RUN=1 to preview; a ``.bak-pre-ankle`` copy is made before writing)
-"""
+"""Set shin_foot (ankle) joint limits on a Mark humanoid USD (shared across v1/v2/v3)."""
 
 # ruff: noqa: I001
 import os

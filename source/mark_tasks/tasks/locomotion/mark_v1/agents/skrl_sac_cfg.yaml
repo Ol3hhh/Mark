@@ -1,49 +1,27 @@
 seed: 42
 
 extras:
-  # LayerNorm after hidden Linears (never on terminal output heads) prevents
-  # high-UTD Q explosion in the twin critics and activation drift in the actor.
+  # LayerNorm after hidden layers (not output heads).
   critic_layer_norm: true
   actor_layer_norm: true
-  # State-dependent log_std(s) lets SAC tighten precision during stance/contact
-  # while keeping exploration during swing (standard Haarnoja / CleanRL SAC).
   state_dependent_std: true
-  # Tanh-squashed Gaussian bounded to +-2.5 (+-1.25 rad at scale=0.5, covering
-  # >97% of PPO's walking action distribution without saturating tanh).
+  # Tanh-squashed Gaussian bounded to +-2.5.
   squash_action_limit: 2.5
-  # Decoupled AdamW weight decay on 2D pre-LayerNorm trunk weights prevents
-  # monotonic ||W|| growth (21 -> 71 in v1_fast_redq) and preserves plasticity
-  # across all three curriculum promotions (-0.3 -> -0.6 -> -1.0 m/s).
   weight_decay: 3.0e-03
-  # Desynchronize initial episode_length_buf / gait_phase across envs (matches PPO).
   init_at_random_ep_len: true
-  # Stationary AR(1) exploration (rho=0.7, scale=1.8) on a 30% explorer subset of
-  # parallel envs: the 70% main fleet executes clean SAC rollouts so episodes reach
-  # 1000-step timeouts, while explorers inject high-clearance swing arcs into replay.
-  # Curriculum also requires a gait metric gate (see mdp/curriculums.py), so survival
-  # alone no longer promotes skating policies to -1 m/s.
+  # AR(1) exploration on a 30% subset of envs.
   rollout_noise_corr: 0.7
   explorer_fraction: 0.3
   explorer_scale: 1.8
-  # Upsample rare swing / air-time transitions in off-policy batches so skating
-  # timeouts do not drown gait signal after the buffer fills with double-support.
   gait_replay_fraction: 0.3
   gait_replay_temperature: 2.0
   gait_air_weight: 5.0
-  # Mirror 50% of sampled replay transitions left<->right (matches PPO symmetry_cfg)
-  # and enforce exact half-cycle mirror stride consistency on the actor mean.
+  # Mirror 50% of sampled transitions left<->right.
   symmetry_func: "mark_tasks.tasks.locomotion.mark_v1.mdp.symmetry:compute_symmetric_states"
   symmetry_loss_coef: 0.5
-  # FastSAC / FastTD3 5-step (0.10 s = half swing arc) multi-step Bellman returns:
-  # propagates multi-step foot-clearance, air-time, and -X velocity rewards directly
-  # with gamma^5 = 0.951 contraction while keeping discount_factor = 0.99 unchanged,
-  # and prevents bootstrapping across Isaac Lab's in-place timeout auto-reset.
   n_step: 5
-  # REDQ / TD3 delayed policy updates: 6 critic steps vs 3 actor+alpha steps per env step.
   actor_update_interval: 2
-  # Soft pre-tanh bound past |u| > 1.5 keeps tanh gradients alive (prevents bang-bang lock).
   bound_loss_coef: 0.1
-  # Prevent alpha from collapsing to ~0 across 96k steps.
   min_alpha: 0.001
 
 models:
@@ -100,8 +78,7 @@ models:
 
 memory:
   class: RandomMemory
-  # 8000 * 1024 envs = 8.19M transitions (~2.44 GB VRAM), retaining ~8k steps of
-  # diverse rollouts & failure boundaries so early fall modes are not overwritten.
+  # 8000 * 1024 envs = 8.19M transitions.
   memory_size: 8000
   replacement: true
 
@@ -116,10 +93,6 @@ agent:
   learning_rate_scheduler_kwargs: {}
   state_preprocessor: null
   state_preprocessor_kwargs: {}
-  # Match PPO (obs_normalization=False): all 35 Isaac Lab observation channels are
-  # already O(1), hidden LayerNorm normalizes activations cleanly, and fixed physical
-  # coordinates prevent RunningStandardScaler mean/var drift across the 8.19M off-policy
-  # replay buffer, curriculum velocity shifts, and left/right symmetry mirroring.
   observation_preprocessor: null
   observation_preprocessor_kwargs: {}
   random_timesteps: 0
@@ -127,8 +100,6 @@ agent:
   grad_norm_clip: 1.0
   learn_entropy: true
   initial_entropy_value: 0.02
-  # Slightly higher entropy target than the skating nstep5 run (-0.75) so swing
-  # exploration does not collapse while the gait-gated curriculum holds level 0/1.
   target_entropy: -1.0
   rewards_shaper_scale: 2.5
   mixed_precision: false

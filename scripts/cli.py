@@ -161,17 +161,13 @@ sys.argv = [sys.argv[0]] + hydra_args
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
 
-# --- post-Kit bootstrap (safe to import isaaclab_tasks / mark_tasks / pxr) ---
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-# Editable install optional: resolve mark_tasks from the repo even if not pip-installed.
 sys.path.insert(0, str(_REPO_ROOT / "source"))
 sys.path.insert(0, str(_REPO_ROOT / "motion_tests"))
 
 import mark_tasks  # noqa: F401  # gym.register side effect
 
-# When invoked as `python scripts/cli.py ...`, this file is loaded as `__main__`,
-# but agent.py does `from cli import ...`. Alias so the second import reuses the
-# same AppLauncher instead of starting Isaac Sim twice.
+# Avoid starting Isaac Sim twice when run as __main__.
 if __name__ == "__main__":
     sys.modules.setdefault("cli", sys.modules["__main__"])
     from agent import main as _agent_main

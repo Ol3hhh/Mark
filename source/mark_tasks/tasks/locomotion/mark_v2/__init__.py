@@ -26,8 +26,7 @@ gym.register(
     },
 )
 
-# SAC-only training MDP (see MarkEnvCfg_SAC). Evaluate SAC runs on Mark-Flat-v2-Train
-# like PPO so eval metrics share one MDP.
+# SAC-only training MDP; evaluation uses Mark-Flat-v2-Train.
 gym.register(
     id="Mark-Flat-v2-SAC-Train",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
