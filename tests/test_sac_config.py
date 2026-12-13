@@ -177,8 +177,7 @@ def test_mark_v1_sac_policy_action_bound_and_entropy_targets():
     assert cfg["agent"]["learning_rate"] == pytest.approx([2.0e-4, 3.0e-4, 3.0e-4])
 
 
-def test_mark_v2_sac_policy_action_bound_and_entropy_targets():
-    cfg = _load_sac_cfg("mark_v2")
+def _assert_mark_v2_sac_common(cfg: dict) -> None:
     policy = cfg["models"]["policy"]
     extras = cfg["extras"]
     assert policy["output"] == "ACTIONS"
@@ -190,23 +189,63 @@ def test_mark_v2_sac_policy_action_bound_and_entropy_targets():
     assert extras["symmetry_func"].endswith(
         "mark_v2.mdp.symmetry:compute_symmetric_states"
     )
-    assert extras["n_step"] == 3
     assert extras["actor_update_interval"] == 2
-    assert extras["min_alpha"] == pytest.approx(0.001)
-    assert extras["explorer_fraction"] == pytest.approx(0.1)
-    assert extras["explorer_scale"] == pytest.approx(1.2)
     assert extras["bound_loss_coef"] == pytest.approx(0.3)
-    assert extras["gait_replay_fraction"] == pytest.approx(0.15)
-    assert extras["gait_air_weight"] == pytest.approx(2.0)
     assert policy["initial_log_std"] == pytest.approx(-1.3)
-    assert policy["max_log_std"] == pytest.approx(-1.0)
-    # Haarnoja -0.5*15; L2 refine caps σ and cuts explorer after te75 unlocked gait.
-    assert cfg["agent"]["target_entropy"] == pytest.approx(-7.5)
-    assert cfg["agent"]["initial_entropy_value"] == pytest.approx(0.02)
-    assert cfg["agent"]["learning_rate"] == pytest.approx([1.0e-4, 1.5e-4, 1.5e-4])
     assert cfg["agent"]["rewards_shaper_scale"] == pytest.approx(2.5)
     assert cfg["memory"]["memory_size"] == 4000
     assert cfg["trainer"]["timesteps"] == 96000  # thesis budget (= v1)
+
+
+def _squashed_entropy_per_dim(sigma: float, limit: float = 2.5) -> float:
+    """Small-sigma entropy of ``limit * tanh(u)``, ``u ~ N(0, sigma)`` (one action dim)."""
+    import math
+
+    return 0.5 * math.log(2 * math.pi * math.e) + math.log(sigma) + math.log(limit) - sigma**2
+
+
+def test_mark_v2_sac_from_scratch_entropy_and_exploration():
+    """Thesis (from-scratch) config: entropy auto-tuning must be able to operate."""
+    cfg = _load_sac_cfg("mark_v2")
+    _assert_mark_v2_sac_common(cfg)
+    extras = cfg["extras"]
+    agent = cfg["agent"]
+    policy = cfg["models"]["policy"]
+    assert extras["n_step"] == 5
+    assert extras["explorer_fraction"] == pytest.approx(0.3)
+    assert extras["explorer_scale"] == pytest.approx(1.8)
+    assert "gait_replay_fraction" not in extras
+    assert extras["min_alpha"] == pytest.approx(1.0e-4)
+    assert extras["initial_target_entropy"] == pytest.approx(10.0)
+    assert extras["target_entropy_anneal_steps"] == 60000
+    assert extras["target_entropy_anneal_steps"] < cfg["trainer"]["timesteps"]
+    assert policy["max_log_std"] == pytest.approx(-0.5)
+    assert agent["target_entropy"] == pytest.approx(-1.0)
+    assert agent["initial_entropy_value"] == pytest.approx(0.005)
+    assert agent["learning_rate"] == pytest.approx([2.0e-4, 3.0e-4, 3.0e-4])
+    # Final target must be reachable at a walking-scale sigma (v1 converges to ~0.13);
+    # -7.5 (Haarnoja -0.5*15 without the log(2.5) squash term) needed sigma~0.06.
+    act_dim = 15
+    assert agent["target_entropy"] < act_dim * _squashed_entropy_per_dim(0.13)
+    assert agent["target_entropy"] > act_dim * _squashed_entropy_per_dim(0.06)
+
+
+def test_mark_v2_sac_refine_config_is_separate_entry_point():
+    refine = LOCOMOTION_DIR / "mark_v2" / "agents" / "skrl_sac_refine_cfg.yaml"
+    cfg = yaml.safe_load(refine.read_text(encoding="utf-8"))
+    _assert_mark_v2_sac_common(cfg)
+    extras = cfg["extras"]
+    assert extras["n_step"] == 3
+    assert extras["min_alpha"] == pytest.approx(0.001)
+    assert extras["explorer_fraction"] == pytest.approx(0.1)
+    assert extras["explorer_scale"] == pytest.approx(1.2)
+    assert extras["gait_replay_fraction"] == pytest.approx(0.15)
+    assert cfg["models"]["policy"]["max_log_std"] == pytest.approx(-1.0)
+    assert cfg["agent"]["target_entropy"] == pytest.approx(-7.5)
+    assert cfg["agent"]["learning_rate"] == pytest.approx([1.0e-4, 1.5e-4, 1.5e-4])
+    init_src = (LOCOMOTION_DIR / "mark_v2" / "__init__.py").read_text(encoding="utf-8")
+    # Key must keep the "skrl_sac_cfg" prefix so infer_skrl_algorithm() returns "sac".
+    assert '"skrl_sac_cfg_refine_entry_point": f"{agents.__name__}:skrl_sac_refine_cfg.yaml"' in init_src
 
 
 def test_mark_v3_sac_balance_infra_and_no_biped_extras():

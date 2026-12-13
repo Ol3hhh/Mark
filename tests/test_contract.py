@@ -271,6 +271,7 @@ def test_mark_v2_gym_task_ids_registered_in_init():
     text = MARK_V2_INIT.read_text(encoding="utf-8")
     for task_id in (
         "Mark-Flat-v2-Train",
+        "Mark-Flat-v2-SAC-Train",
         "Mark-Flat-v2-Play",
         "Mark-Flat-v2-RA",
         "Mark-Flat-v2-Check",
@@ -282,6 +283,7 @@ def test_cli_task_choices_include_mark_v2():
     cli = (REPO_ROOT / "scripts" / "cli.py").read_text(encoding="utf-8")
     for task_id in (
         "Mark-Flat-v2-Train",
+        "Mark-Flat-v2-SAC-Train",
         "Mark-Flat-v2-Play",
         "Mark-Flat-v2-RA",
         "Mark-Flat-v2-Check",
@@ -408,3 +410,57 @@ def test_mark_v3_check_uses_balance_metrics():
     assert "def check_balance(" in check_text
     assert "mean_tilt_rad" in check_text
     assert "pedal_contact_ratio" in check_text
+
+
+def test_mark_v2_sac_training_mdp_is_separate_and_ppo_mdp_unchanged():
+    """SAC-only shaping lives in MarkEnvCfg_SAC; PPO's MarkEnvCfg keeps the thesis values."""
+    text = MARK_V2_ENV_CFG.read_text(encoding="utf-8")
+    tree = ast.parse(text)
+    levels = None
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == "SAC_LIN_VEL_X_LEVELS"
+        ):
+            levels = ast.literal_eval(node.value)
+    assert levels is not None
+    # L0 has no near-zero (|v| < 0.1) walking commands; final level = full eval range.
+    assert levels[0][1] <= -0.1 and levels[0][0] < levels[0][1]
+    assert levels[-1] == (-1.0, 0.0)
+    assert "class MarkEnvCfg_SAC(MarkEnvCfg)" in text
+    # PPO MDP (MarkEnvCfg) values the existing PPO runs were trained with.
+    assert '"window_episodes": 4096' in text
+    assert '"promote_success_rate": 0.7' in text
+    assert "func=mark_v2_mdp.motion_synchronisation_impl,\n        weight=1.5" in text
+    init = MARK_V2_INIT.read_text(encoding="utf-8")
+    assert "mark_v2_env_cfg:MarkEnvCfg_SAC" in init
+    sh = (REPO_ROOT / "training.sh").read_text(encoding="utf-8")
+    assert 'TRAIN_TASK[sac]="Mark-Flat-v2-SAC-Train"' in sh
+    assert '--task "${TRAIN_TASK[$algo]}"' in sh
+
+
+def test_every_cli_train_task_is_dispatched_to_training():
+    """A *-Train task missing from agent.py's training branch silently runs random_agent."""
+    cli_tree = ast.parse((REPO_ROOT / "scripts" / "cli.py").read_text(encoding="utf-8"))
+    train_choices = {
+        node.value
+        for node in ast.walk(cli_tree)
+        if isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and node.value.startswith("Mark-")
+        and node.value.endswith("-Train")
+    }
+    assert "Mark-Flat-v2-SAC-Train" in train_choices
+    agent_tree = ast.parse((REPO_ROOT / "scripts" / "agent.py").read_text(encoding="utf-8"))
+    train_tuples = [
+        {e.value for e in node.elts if isinstance(e, ast.Constant)}
+        for node in ast.walk(agent_tree)
+        if isinstance(node, ast.Tuple)
+        and any(
+            isinstance(e, ast.Constant) and e.value == "Mark-Flat-v1-Train"
+            for e in node.elts
+        )
+    ]
+    assert len(train_tuples) == 1
+    assert train_choices <= train_tuples[0]

@@ -49,6 +49,7 @@ parser.add_argument(
         "Mark-Flat-v1-Check",
         "Mark-Flat-v2-Play",
         "Mark-Flat-v2-Train",
+        "Mark-Flat-v2-SAC-Train",
         "Mark-Flat-v2-RA",
         "Mark-Flat-v2-Check",
         "Mark-Flat-v3-Play",

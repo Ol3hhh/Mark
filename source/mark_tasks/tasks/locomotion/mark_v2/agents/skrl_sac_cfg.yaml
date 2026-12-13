@@ -1,20 +1,24 @@
 # Soft Actor-Critic (SAC) for mark_v2 full-humanoid flat velocity-tracking (skrl >= 2.0).
+# FROM-SCRATCH config used by the thesis batch (training.sh). The L2 fine-tuning config
+# for resumed runs lives in skrl_sac_refine_cfg.yaml (skrl_sac_cfg_refine_entry_point).
 #
 # Ports the working mark_v1 MarkRunner extras stack onto the 15-DoF humanoid while
 # sharing the same ManagerBasedRLEnv as RSL-RL PPO for fair comparison:
 #   - Dimensions: 59-D policy observation, 15-D joint position action
 #     (legs, spine, neck/head, arms; wrists fixed).
 #   - Policy MLP [512, 256, 128] + ELU matches MarkPPORunnerCfg.actor.
-#   - Tanh-squashed Gaussian +-2.5 (+-1.25 rad at scale=0.5) — same bound as v1;
-#     natural arm swing for walking stays well inside this without saturating tanh.
-#   - target_entropy: -7.5 (= Haarnoja -0.5*15). Prior -4.0 + min_alpha 0.005
-#     glued alpha to the floor by ~3k and drove Policy Std ~0.40 (v1~0.13) while
-#     still L0 skate (gait_metric max~0.10). TE=-7.5 unlocked L2 walking
-#     (te75 run: gait~0.28, air~0.025) but L0→L2 in ~2k steps left a jerky,
-#     saturated (pre-tanh~4) gait that falls in play.
-#   - L2 refine: cut explorer (0.1/1.2), n_step 3, bound_loss 0.3, max_log_std -1.0.
-#     First refine farmed air (gait~0.95) but ep_len fell 993→841; follow-up cuts
-#     gait_replay and resumes te75 agent_96000 with arm MDP (antiphase / same-phase).
+#   - Tanh-squashed Gaussian +-2.5 (+-1.25 rad at scale=0.5) — same bound as v1.
+#   - Entropy target: the squashed log-prob includes -log(2.5) per action dim, so the
+#     per-dim entropy is ~1.419 + ln(sigma) + 0.916 - sigma^2 (+13.7 nats over 15 dims
+#     vs an unscaled tanh). The old Haarnoja -0.5*15 = -7.5 needs sigma~0.06, which SAC
+#     never reached: alpha sat on min_alpha from ~8M env steps and auto-tuning was dead
+#     (thesis batch 2026-11-28: L0 plateau ~50M steps, seed 3 never left L0).
+#     Now: target anneals +10 (sigma~0.2) -> -1.0 (sigma~0.09, as v1) over 60k
+#     timesteps, min_alpha 1e-4 is only a safety net.
+#   - v1 from-scratch exploration/learning settings (te75 run reached L2 with them):
+#     explorer 0.3 x 1.8, n_step 5, LR [2e-4, 3e-4, 3e-4], max_log_std -0.5.
+#   - gait_replay off: per-step gait scores are ~0-0.3, so the softmax prioritisation
+#     was effectively uniform sampling at extra cost.
 #   - memory_size 4000 * 1024 envs = 4.1M transitions (VRAM-safe with twin Q +
 #     17-body self-collision on RTX 5070 12 GB).
 #   - observation_preprocessor null: LayerNorm + O(1) Isaac Lab channels; avoids
@@ -31,18 +35,16 @@ extras:
   weight_decay: 3.0e-03
   init_at_random_ep_len: true
   rollout_noise_corr: 0.7
-  explorer_fraction: 0.1
-  explorer_scale: 1.2
-  # Softer than v1's 0.3/5.0: refine oversampled hoppy air and hurt survival.
-  gait_replay_fraction: 0.15
-  gait_replay_temperature: 1.5
-  gait_air_weight: 2.0
+  explorer_fraction: 0.3
+  explorer_scale: 1.8
   symmetry_func: "mark_tasks.tasks.locomotion.mark_v2.mdp.symmetry:compute_symmetric_states"
   symmetry_loss_coef: 0.5
-  n_step: 3
+  n_step: 5
   actor_update_interval: 2
   bound_loss_coef: 0.3
-  min_alpha: 0.001
+  initial_target_entropy: 10.0
+  target_entropy_anneal_steps: 60000
+  min_alpha: 1.0e-04
 
 models:
   separate: true
@@ -51,7 +53,7 @@ models:
     clip_actions: false
     clip_log_std: true
     min_log_std: -3.5
-    max_log_std: -1.0
+    max_log_std: -0.5
     initial_log_std: -1.3
     network:
       - name: net
@@ -109,7 +111,7 @@ agent:
   batch_size: 4096
   discount_factor: 0.99
   polyak: 0.005
-  learning_rate: [1.0e-04, 1.5e-04, 1.5e-04]
+  learning_rate: [2.0e-04, 3.0e-04, 3.0e-04]
   learning_rate_scheduler: null
   learning_rate_scheduler_kwargs: {}
   state_preprocessor: null
@@ -120,8 +122,9 @@ agent:
   learning_starts: 1000
   grad_norm_clip: 1.0
   learn_entropy: true
-  initial_entropy_value: 0.02
-  target_entropy: -7.5
+  initial_entropy_value: 0.005
+  # Final value of the +10 -> -1.0 anneal (extras); see header.
+  target_entropy: -1.0
   rewards_shaper_scale: 2.5
   mixed_precision: false
   experiment:

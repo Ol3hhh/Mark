@@ -18,6 +18,8 @@
 # Protocol (equal env-step budget = 98.3M, checkpoints every 4.9M env steps):
 #   PPO rsl_rl: 2048 envs x 24 steps x 2000 iterations (rsl_rl_ppo_cfg.py)
 #   SAC skrl  : 1024 envs x 96000 timesteps          (skrl_sac_cfg.yaml)
+# v2 SAC trains on Mark-Flat-v2-SAC-Train (MarkEnvCfg_SAC: L0 without near-zero
+# commands, de-farmed arm terms); every run is evaluated on $TASK (Mark-Flat-v2-Train).
 # Eval: v1/v2 forward commands 0/-0.3/-0.6/-1.0 m/s (128 robots); v3 (balance, no
 # command) reset-disturbance scales 1x/2x/3x of the training range (256 robots).
 # Seeds alternate PPO/SAC so a late crash still leaves complete seed pairs.
@@ -54,6 +56,9 @@ while [[ $# -gt 0 ]]; do
 done
 
 TASK="Mark-Flat-${ROBOT}-Train"
+# Training MDP per algorithm; evaluation always uses $TASK.
+declare -A TRAIN_TASK=([ppo]="$TASK" [sac]="$TASK")
+[[ "$ROBOT" == "v2" ]] && TRAIN_TASK[sac]="Mark-Flat-v2-SAC-Train"
 SEEDS=(42 100 3)
 ALGOS=(ppo sac)
 declare -A AGENT=([ppo]=rsl_rl_cfg_entry_point [sac]=skrl_sac_cfg_entry_point)
@@ -190,7 +195,8 @@ printf "algo\tseed\ttrain\teval\tvideo\ttrain_min\trun_dir\n" > "$MANIFEST"
     echo "branch:   $(git rev-parse --abbrev-ref HEAD)"
     echo "dirty:    $([[ -n "$dirty" ]] && echo yes || echo no)"
     echo "mode:     $([[ $SMOKE -eq 1 ]] && echo smoke || echo full)"
-    echo "task:     $TASK"
+    echo "task:     $TASK (eval)"
+    echo "train:    ppo=${TRAIN_TASK[ppo]} sac=${TRAIN_TASK[sac]}"
     echo "seeds:    ${SEEDS[*]}"
     echo "algos:    ${ALGOS[*]}"
     echo "num_envs: ppo=${NUM_ENVS[ppo]} sac=${NUM_ENVS[sac]}"
@@ -210,7 +216,7 @@ run_one() {
     t0=$(date +%s)
     # shellcheck disable=SC2086  # overrides are intentionally word-split
     MARK_RUN_DIR_FILE="$dir_file" run_cli "$log" \
-        --task "$TASK" --agent "$agent" --headless \
+        --task "${TRAIN_TASK[$algo]}" --agent "$agent" --headless \
         --num_envs "${NUM_ENVS[$algo]}" --seed "$seed" ${TRAIN_OVERRIDES[$algo]}
     local code=$?
     minutes=$(( ($(date +%s) - t0) / 60 ))

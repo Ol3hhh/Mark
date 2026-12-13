@@ -369,6 +369,42 @@ class MarkEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.commands.base_velocity.ranges.ang_vel_z = (-0.5, 0.5)
 
 
+# SAC-only training MDP (task Mark-Flat-v2-SAC-Train). PPO keeps MarkEnvCfg; both are
+# evaluated on MarkEnvCfg (Mark-Flat-v2-Train) with the curriculum off and fixed
+# commands, so eval metrics stay comparable — only the training shaping differs.
+#
+# Why (thesis batch 2026-11-28 + from-scratch pilot 2026-11-29, seed 3): SAC sits
+# ~50M+ env steps in a "stand / shuffle" basin at L0. At L0 (-0.3, 0) a command
+# segment is near-zero (|cmd| < 0.1, where feet_air_time / swing_foot_height /
+# the gait clock pay nothing and gait_contact pays 1.0 for both feet down) with
+# p = 0.1 + 0.9/3 = 0.4, and standing still already earns ~60% of track_lin_vel at
+# |cmd| <= 0.3 (std 0.2). Per-second sums at 42M: tracking + gait_contact + alive
+# ~5.0, swing + air ~0.014. PPO's much larger action noise (std 1.0-1.5) gets it out;
+# SAC (std ~0.3) does not.
+SAC_LIN_VEL_X_LEVELS: tuple[tuple[float, float], ...] = (
+    # L0 has no near-zero walking commands: standing earns ~20% of track_lin_vel here,
+    # so stepping pays. Standing is still trained via rel_standing_envs (10%).
+    (-0.4, -0.15),
+    (-0.6, 0.0),
+    (-1.0, 0.0),
+)
+
+
+@configclass
+class MarkEnvCfg_SAC(MarkEnvCfg):
+    """mark_v2 training MDP for SAC: L0 without near-zero commands, de-farmed arm terms."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        self.curriculum.lin_vel_x.params["levels"] = list(SAC_LIN_VEL_X_LEVELS)
+        self.commands.base_velocity.ranges.lin_vel_x = SAC_LIN_VEL_X_LEVELS[0]
+        # -0.5 is a near-constant offset (~-0.65/s for random, PPO and SAC policies
+        # alike: resting arm sag) with no learning signal; back to the te75 value.
+        self.rewards.joint_deviation_arms.weight = -0.1
+        # 1.5 can be farmed with a static scissor + opposite-arm pose; back to 1.0.
+        self.rewards.motion_synchronisation.weight = 1.0
+
+
 @configclass
 class MarkEnvCfg_PLAY(MarkEnvCfg):
     def __post_init__(self):

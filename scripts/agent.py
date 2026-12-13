@@ -144,6 +144,7 @@ def main(env_cfg, agent_cfg):
     elif args_cli.task in (
         "Mark-Flat-v1-Train",
         "Mark-Flat-v2-Train",
+        "Mark-Flat-v2-SAC-Train",
         "Mark-Flat-v3-Train",
     ):
         if use_skrl:

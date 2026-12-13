@@ -1,0 +1,141 @@
+# Soft Actor-Critic (SAC) for mark_v2 full-humanoid flat velocity-tracking (skrl >= 2.0).
+# L2 REFINE config: only for runs resumed from a pretrained checkpoint
+# (--agent skrl_sac_cfg_refine_entry_point --checkpoint ...). Do NOT train from scratch
+# with it: target_entropy -7.5 is unreachable with the +-2.5 squash (alpha pins to
+# min_alpha) and the cut explorer/LR stall the L0 gait plateau. See skrl_sac_cfg.yaml.
+#
+# Ports the working mark_v1 MarkRunner extras stack onto the 15-DoF humanoid while
+# sharing the same ManagerBasedRLEnv as RSL-RL PPO for fair comparison:
+#   - Dimensions: 59-D policy observation, 15-D joint position action
+#     (legs, spine, neck/head, arms; wrists fixed).
+#   - Policy MLP [512, 256, 128] + ELU matches MarkPPORunnerCfg.actor.
+#   - Tanh-squashed Gaussian +-2.5 (+-1.25 rad at scale=0.5) — same bound as v1;
+#     natural arm swing for walking stays well inside this without saturating tanh.
+#   - target_entropy: -7.5 (= Haarnoja -0.5*15). Prior -4.0 + min_alpha 0.005
+#     glued alpha to the floor by ~3k and drove Policy Std ~0.40 (v1~0.13) while
+#     still L0 skate (gait_metric max~0.10). TE=-7.5 unlocked L2 walking
+#     (te75 run: gait~0.28, air~0.025) but L0→L2 in ~2k steps left a jerky,
+#     saturated (pre-tanh~4) gait that falls in play.
+#   - L2 refine: cut explorer (0.1/1.2), n_step 3, bound_loss 0.3, max_log_std -1.0.
+#     First refine farmed air (gait~0.95) but ep_len fell 993→841; follow-up cuts
+#     gait_replay and resumes te75 agent_96000 with arm MDP (antiphase / same-phase).
+#   - memory_size 4000 * 1024 envs = 4.1M transitions (VRAM-safe with twin Q +
+#     17-body self-collision on RTX 5070 12 GB).
+#   - observation_preprocessor null: LayerNorm + O(1) Isaac Lab channels; avoids
+#     RunningStandardScaler drift across replay, curriculum, and L/R mirroring.
+#   - symmetry_func points at mark_v2 mdp (arm pairs + abduction/neck sign-flips).
+
+seed: 42
+
+extras:
+  critic_layer_norm: true
+  actor_layer_norm: true
+  state_dependent_std: true
+  squash_action_limit: 2.5
+  weight_decay: 3.0e-03
+  init_at_random_ep_len: true
+  rollout_noise_corr: 0.7
+  explorer_fraction: 0.1
+  explorer_scale: 1.2
+  # Softer than v1's 0.3/5.0: refine oversampled hoppy air and hurt survival.
+  gait_replay_fraction: 0.15
+  gait_replay_temperature: 1.5
+  gait_air_weight: 2.0
+  symmetry_func: "mark_tasks.tasks.locomotion.mark_v2.mdp.symmetry:compute_symmetric_states"
+  symmetry_loss_coef: 0.5
+  n_step: 3
+  actor_update_interval: 2
+  bound_loss_coef: 0.3
+  min_alpha: 0.001
+
+models:
+  separate: true
+  policy:
+    class: GaussianMixin
+    clip_actions: false
+    clip_log_std: true
+    min_log_std: -3.5
+    max_log_std: -1.0
+    initial_log_std: -1.3
+    network:
+      - name: net
+        input: OBSERVATIONS
+        layers: [512, 256, 128]
+        activations: elu
+    output: ACTIONS
+  critic_1:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [512, 256, 128]
+        activations: elu
+    output: ONE
+  critic_2:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [512, 256, 128]
+        activations: elu
+    output: ONE
+  target_critic_1:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [512, 256, 128]
+        activations: elu
+    output: ONE
+  target_critic_2:
+    class: DeterministicMixin
+    clip_actions: false
+    network:
+      - name: net
+        input: concatenate([OBSERVATIONS, ACTIONS])
+        layers: [512, 256, 128]
+        activations: elu
+    output: ONE
+
+memory:
+  class: RandomMemory
+  # 4000 * 1024 envs = 4.1M transitions — half of v1's 8000 to leave VRAM for
+  # the larger action/obs tensors and self-colliding arms.
+  memory_size: 4000
+  replacement: true
+
+agent:
+  class: SAC
+  gradient_steps: 6
+  batch_size: 4096
+  discount_factor: 0.99
+  polyak: 0.005
+  learning_rate: [1.0e-04, 1.5e-04, 1.5e-04]
+  learning_rate_scheduler: null
+  learning_rate_scheduler_kwargs: {}
+  state_preprocessor: null
+  state_preprocessor_kwargs: {}
+  observation_preprocessor: null
+  observation_preprocessor_kwargs: {}
+  random_timesteps: 0
+  learning_starts: 1000
+  grad_norm_clip: 1.0
+  learn_entropy: true
+  initial_entropy_value: 0.02
+  target_entropy: -7.5
+  rewards_shaper_scale: 2.5
+  mixed_precision: false
+  experiment:
+    directory: "mark_v2_flat_sac"
+    experiment_name: ""
+    write_interval: 240
+    checkpoint_interval: 4800
+
+trainer:
+  class: SequentialTrainer
+  # Thesis budget: 96000 * 1024 envs = 98.3M env steps = PPO 2000 it * 24 * 2048 envs.
+  timesteps: 96000
+  environment_info: log
