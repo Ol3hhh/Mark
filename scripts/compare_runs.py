@@ -42,7 +42,7 @@ from pathlib import Path
 import numpy as np
 
 ALGO_ORDER = ("ppo", "sac")
-ALGO_LABELS = {"ppo": "PPO", "sac": "SAC (z rozszerzeniami)"}
+ALGO_LABELS = {"ppo": "PPO", "sac": "SAC"}
 # Validated categorical slots 1-2 (dataviz reference palette, light surface).
 ALGO_COLORS = {"ppo": "#257de0", "sac": "#f47230"}
 TEXT_PRIMARY = "#191919"
@@ -734,6 +734,7 @@ def plot_learning_curves(curves, out: Path, *, window: int) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
+    matplotlib.rcParams["pdf.fonttype"] = 42  # keep Polish glyphs searchable
     import matplotlib.pyplot as plt
 
     labels = {m.key: m.label for m in TRAIN_METRICS}
@@ -756,15 +757,7 @@ def plot_learning_curves(curves, out: Path, *, window: int) -> None:
         ax.set_visible(False)
     handles, names = axes.flat[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="upper center", ncol=2, frameon=False, fontsize=9)
-    fig.text(
-        0.01,
-        0.005,
-        f"Cienkie linie: pojedyncze seedy; grube: średnia. Średnia krocząca z {window} pkt "
-        "siatki (bez wygładzania poziomu curriculum).",
-        fontsize=7,
-        color=TEXT_SECONDARY,
-    )
-    fig.tight_layout(rect=(0, 0.02, 1, 0.95))
+    fig.tight_layout(rect=(0, 0, 1, 0.95))
     for ext in ("png", "pdf"):
         fig.savefig(out.with_suffix(f".{ext}"), dpi=200)
     plt.close(fig)
@@ -774,6 +767,7 @@ def plot_eval_curves(evals, out: Path, *, level: float) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
+    matplotlib.rcParams["pdf.fonttype"] = 42  # keep Polish glyphs searchable
     import matplotlib.pyplot as plt
 
     if evals.empty:
@@ -815,6 +809,7 @@ def plot_robustness(eval_final, out: Path) -> None:
     import matplotlib
 
     matplotlib.use("Agg")
+    matplotlib.rcParams["pdf.fonttype"] = 42  # keep Polish glyphs searchable
     import matplotlib.pyplot as plt
 
     if not is_balance_profile(eval_final):
@@ -845,15 +840,7 @@ def plot_robustness(eval_final, out: Path) -> None:
         ax.set_xticks(sorted(sub["perturb_scale"].unique()))
     handles, names = axes.flat[0].get_legend_handles_labels()
     fig.legend(handles, names, loc="upper center", ncol=2, frameon=False, fontsize=9)
-    fig.text(
-        0.01,
-        0.005,
-        "1× = zakres losowego przechyłu i pchnięcia z treningu; większe skale nie "
-        "występowały w treningu. Cienkie linie: pojedyncze seedy; grube: średnia.",
-        fontsize=7,
-        color=TEXT_SECONDARY,
-    )
-    fig.tight_layout(rect=(0, 0.03, 1, 0.9))
+    fig.tight_layout(rect=(0, 0, 1, 0.9))
     for ext in ("png", "pdf"):
         fig.savefig(out.with_suffix(f".{ext}"), dpi=200)
     plt.close(fig)
