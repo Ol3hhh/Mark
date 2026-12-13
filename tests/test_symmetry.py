@@ -171,3 +171,18 @@ def test_unknown_mirror_joint_raises(symmetry_mod, device):
     env = SimpleNamespace(device=device, scene={"robot": bad_robot})
     with pytest.raises(KeyError):
         symmetry_mod._get_joint_mirror_map(env)
+
+
+def test_mirror_gait_phase_is_half_cycle_shift(
+    symmetry_mod, fake_symmetry_env, device, policy_obs_dim
+):
+    phase = torch.tensor([0.1, 0.35, 0.8], device=device)
+    obs = torch.zeros(3, policy_obs_dim, device=device)
+    angle = 2 * math.pi * phase
+    obs[:, SLICES["gait_phase"]] = torch.stack([angle.sin(), angle.cos()], dim=1)
+
+    mirrored = symmetry_mod._mirror_policy_obs(fake_symmetry_env, obs)
+
+    shifted = 2 * math.pi * (phase + 0.5)
+    expected = torch.stack([shifted.sin(), shifted.cos()], dim=1)
+    assert torch.allclose(mirrored[:, SLICES["gait_phase"]], expected, atol=1e-6)

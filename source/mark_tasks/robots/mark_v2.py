@@ -7,9 +7,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.actuators import ImplicitActuatorCfg
 from isaaclab.assets.articulation import ArticulationCfg
 
-ARM_ABDUCTION_DEG = (
-    15.0  # default sideways arm offset (hand ~0.18 m further out than at 0 deg)
-)
+ARM_ABDUCTION_DEG = 15.0
 
 _MARK_V2_USD = str(Path(__file__).resolve().parents[3] / "assets" / "mark_v2.usd")
 
@@ -34,19 +32,19 @@ MARK_V2_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 1.7),
+        # Root link: Body_lower (as in mark_v1).
+        pos=(0.0, 0.0, 1.29),
         joint_pos={
             "Spine": radians(0.0),
-            "Lbody_hip": radians(0.0),
+            "Lbody_hip": radians(5.0),
             "Lhip_shin": radians(-12.0),
             "Lshin_foot": radians(10.0),
-            "Rbody_hip": radians(0.0),
+            "Rbody_hip": radians(5.0),
             "Rhip_shin": radians(-12.0),
             "Rshin_foot": radians(10.0),
             "Head_neck": radians(0.0),
             "Neck_body": radians(0.0),
-            # shoulder abduction (axis X): outward is negative on the left, positive on
-            # the right (limits L(-130, 10) / R(-10, 130)); keeps the arms off the torso/thighs
+            # Abduction: outward is negative on the left, positive on the right.
             "Lbody_shoulder": radians(-ARM_ABDUCTION_DEG),
             "Lshoulder_upperarm": radians(0.0),
             "Lupperarm_forearm": radians(20.0),
@@ -105,9 +103,9 @@ MARK_V2_CFG = ArticulationCfg(
         ),
         "feet": ImplicitActuatorCfg(
             joint_names_expr=[".*shin_foot"],
-            effort_limit_sim=40.0,
-            stiffness=20.0,
-            damping=4.0,
+            effort_limit_sim=80.0,
+            stiffness=100.0,
+            damping=5.0,
         ),
         "spine": ImplicitActuatorCfg(
             joint_names_expr=["Spine"],

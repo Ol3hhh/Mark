@@ -12,8 +12,9 @@ from ..mdp.symmetry import compute_symmetric_states as mark_symmetry
 @configclass
 class MarkPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
-    max_iterations = 1000
-    save_interval = 25
+    # 2000 * 24 * 2048 = 98.3M env steps, same as SAC.
+    max_iterations = 2000
+    save_interval = 100
     experiment_name = "mark_v1_flat"
 
     actor = RslRlMLPModelCfg(

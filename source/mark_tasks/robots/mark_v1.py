@@ -30,15 +30,16 @@ MARK_V1_CFG = ArticulationCfg(
         ),
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        pos=(0.0, 0.0, 0.9),
+        # Root link: Body_lower. Feet flat, soles just above the ground.
+        pos=(0.0, 0.0, 1.29),
         joint_pos={
             "Spine": radians(0.0),
-            "Lbody_hip": radians(0.0),
+            "Lbody_hip": radians(5.0),
             "Lhip_shin": radians(-12.0),
-            "Lshin_foot": radians(10.0),
-            "Rbody_hip": radians(0.0),
+            "Lshin_foot": radians(7.0),
+            "Rbody_hip": radians(5.0),
             "Rhip_shin": radians(-12.0),
-            "Rshin_foot": radians(10.0),
+            "Rshin_foot": radians(7.0),
         },
         joint_vel={".*": 0.0},
     ),
@@ -58,9 +59,9 @@ MARK_V1_CFG = ArticulationCfg(
         ),
         "feet": ImplicitActuatorCfg(
             joint_names_expr=[".*shin_foot"],
-            effort_limit_sim=40.0,
-            stiffness=20.0,
-            damping=4.0,
+            effort_limit_sim=80.0,
+            stiffness=100.0,
+            damping=5.0,
         ),
         "spine": ImplicitActuatorCfg(
             joint_names_expr=["Spine"],

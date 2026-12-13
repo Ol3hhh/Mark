@@ -21,13 +21,7 @@ _MIRROR_JOINT_PAIRS = [
     ("Lupperarm_forearm", "Rupperarm_forearm"),
 ]
 
-# Joints whose rotation axis is a pseudo-vector that flips under the y -> -y reflection:
-# midline yaw (Z) and shoulder abduction (X). Pitch joints (legs, elbows) swap only.
-# ``*_shoulder_upperarm`` is also swap-only: its world axes are
-# L(0, .847, -.531) / R(0, .847, +.531), i.e. the pitch component has the same sense on
-# both sides (only the arm-twist component is mirrored), so the mirror of angle θ on
-# the left is θ on the right. (The USD limits used to be L/R-mirrored for this joint,
-# which was a USD error; both sides are now (-60, 90) deg.)
+# Joints whose sign flips under the y -> -y mirror (midline yaw, shoulder abduction).
 _SIGN_FLIP_JOINTS: list[str] = [
     "Head_neck",
     "Neck_body",
@@ -101,6 +95,8 @@ _TERM_MIRROR_FUNCS = {
     "joint_pos": _mirror_joints_obs,
     "joint_vel": _mirror_joints_obs,
     "actions": _mirror_joints_obs,
+    # Mirrored by left/right swap = half-cycle phase shift (sin/cos both flip sign).
+    "gait_phase": _mirror_sign([-1.0, -1.0]),
 }
 
 
