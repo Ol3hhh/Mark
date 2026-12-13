@@ -225,4 +225,6 @@ logs/
 logs_thesis/
 outputs/
 
-*.usd.bkp
+*.usd.bkp*
+*.usd.bak-*
+mark_*_sac/
